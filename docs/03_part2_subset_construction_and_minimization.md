@@ -1,0 +1,462 @@
+# Part 2 — NFA → DFA → minimized DFA
+
+Everything in this document lives in one file: `src/part2_dfa.py` (294 lines, standard library only, no `re`).
+Companion documents: [overview](01_overview.md), [Part 1: parsing and Thompson](02_part1_regex_parsing_and_thompson.md),
+[visualization / notebook / CLI](04_visualization_notebook_and_cli.md), [worked example `(1|0)*1`](05_worked_example.md).
+
+Line numbers below were checked against the current files. If you edit the source, re-check them.
+
+## 0. The big picture
+
+```mermaid
+flowchart LR
+    J[nfa.json] -->|_read_fsm| R[trans, accepting, start]
+    R -->|_split_classes| C[disjoint classes]
+    R --> S[subset construction<br/>nfa_json_to_dfa]
+    C --> S
+    S -->|_build_json| D[DFA JSON<br/>not minimal]
+    D -->|minimize_dfa<br/>partition refinement| M[min_dfa.json]
+```
+
+| Stage | Function | Lines |
+|---|---|---|
+| read JSON | `_read_fsm`, `_targets`, `_start_of` | `src/part2_dfa.py:89-120` |
+| labels ↔ char sets | `label_to_chars`, `chars_to_label` | `src/part2_dfa.py:34-82` |
+| split overlapping labels | `_split_classes` | `src/part2_dfa.py:123-138` |
+| ε-closure | `_eps_closure` | `src/part2_dfa.py:180-190` |
+| move + subset construction | `nfa_json_to_dfa` | `src/part2_dfa.py:193-234` |
+| minimization | `minimize_dfa` | `src/part2_dfa.py:241-289` |
+| rename + emit JSON | `_build_json` | `src/part2_dfa.py:141-173` |
+| one-call wrapper | `nfa_json_to_min_dfa` | `src/part2_dfa.py:292-294` |
+
+`src/pipeline.py:25-27` shows the contract: Part 2 reads `nfa.json` from disk (as the assignment says) and calls `nfa_json_to_min_dfa`.
+
+## 1. Reading the NFA JSON
+
+Format (written by Part 1, `src/part1_thompson.py:208-238`):
+
+```json
+{ "startingState": "S0",
+  "S0": { "isTerminatingState": false, "ε": ["S1", "S2"] },
+  "S3": { "isTerminatingState": false, "1": "S6" } }
+```
+
+Three irregularities the reader has to cope with:
+
+1. A transition value is a **string** when there is one target and a **list** when there are several. `_targets` normalizes both to a list (`src/part2_dfa.py:89-91`):
+   ```python
+   return [value] if isinstance(value, str) else list(value)
+   ```
+2. The ε edge is the key `"ε"` (constant `EPSILON`, `src/part2_dfa.py:19`). It is just another label until we split it off.
+3. Not every top-level key is a state: `"startingState"` is a plain string. `_read_fsm` skips non-dict entries (`src/part2_dfa.py:109-111`) and skips the `"isTerminatingState"` key inside a state (`src/part2_dfa.py:116-117`).
+
+`_read_fsm` (`src/part2_dfa.py:102-120`) returns `(start, accepting_set, trans)` where `trans[state]` is a flat list of `(label, target)` pairs. A state with `"ε": ["S1","S2"]` therefore contributes two pairs `("ε","S1")`, `("ε","S2")`.
+
+The start state is `startingState` if present, else `"S0"`, else the first dict-valued key (`_start_of`, `src/part2_dfa.py:94-99`). The unit tests feed NFAs without `startingState` (`tests/test_part2.py:16-27`), which is why the fallback exists. The output copies `startingState` only if the input had it (`src/part2_dfa.py:234`, `288-289`).
+
+## 2. What a label means: `label_to_chars`
+
+Part 1 labels an edge with the text of the regex atom, so Part 2 must turn that text into a **set of characters**.
+
+| Label | Meaning | Resulting set |
+|---|---|---|
+| `"ε"` | epsilon (never passed to `label_to_chars`) | — |
+| `"a"` | one literal | `{a}` |
+| `"."` | any alphanumeric | `UNIVERSE`, the 62 chars `0-9A-Za-z` |
+| `"0-9"` | a range | `{0..9}` |
+| `"a-cA-C5"` | class: ranges and single chars | `{a,b,c,A,B,C,5}` |
+
+Code (`src/part2_dfa.py:34-51`):
+
+```python
+if label == ".":
+    return UNIVERSE
+...
+if i + 2 < len(label) and label[i + 1] == "-":     # x-y is a range
+    lo, hi = label[i], label[i + 2]
+    for c in ORDER:
+        if lo <= c <= hi and _same_category(lo, c) and _same_category(c, hi):
+            chars.add(c)
+    i += 3
+else:
+    chars.add(label[i]); i += 1
+```
+
+* The universe is fixed to the 62 alphanumerics in the canonical order digits, upper, lower (`src/part2_dfa.py:22-27`). `ORDER` is also the sort key (`_RANK`, line 27), so output is deterministic.
+* A `-` is a range operator only when it sits between two chars. Otherwise it is just a char. (Part 1 rejects `a-b` outside brackets and `[a-]`, so in practice only real ranges reach here.)
+* `_same_category` (`src/part2_dfa.py:54-59`) forbids ranges that cross digit/upper/lower. `0-z` is meaningless, and it silently yields the empty set rather than raising an error (see the notes at the end).
+
+## 3. Why the alphabet must be split into disjoint classes
+
+### 3.1 The theory gap
+
+In the lecture the NFA alphabet is a set of **atomic symbols** `Σ`; each edge carries exactly one symbol, and subset construction does `move(T, a)` for each `a ∈ Σ`.
+Our NFA edges carry **sets** of characters (`a-z`, `.`). If we simply treated each *label string* as a symbol, two labels that overlap would be treated as unrelated symbols. That gives a wrong DFA.
+
+### 3.2 Worked example: `[a-z]+a`
+
+The real NFA (run `regex_to_nfa_json("[a-z]+a")`):
+
+```json
+{"startingState":"S0",
+ "S0":{"isTerminatingState":false,"ε":"S1"},
+ "S1":{"isTerminatingState":false,"a-z":"S2"},
+ "S2":{"isTerminatingState":false,"ε":["S1","S3"]},
+ "S3":{"isTerminatingState":false,"ε":"S4"},
+ "S4":{"isTerminatingState":false,"a":"S5"},
+ "S5":{"isTerminatingState":true}}
+```
+
+Labels in use: `a-z` and `a`. The letter `a` belongs to both.
+
+**What would go wrong without the split** (treat `"a-z"` and `"a"` as two symbols):
+
+| DFA state | NFA set | on `"a-z"` | on `"a"` |
+|---|---|---|---|
+| D0 | {S0,S1} | D1 | none |
+| D1 | {S1,S2,S3,S4} | D1 | D2 = {S5} (accepting) |
+| D2 | {S5} | none | none |
+
+D1 now has two outgoing edges that both match the input `a`. That is not a DFA. If a simulator takes the first matching edge, then `ba` ends in D1 (not accepting) and is wrongly rejected; if it takes the other edge for `a`, it can never leave D2 and `baa` is wrongly rejected. Also `a` alone is wrongly treated as "reaching D1 via `a-z`" with no consistent meaning.
+
+**With the split.** Two characters go in the same class iff exactly the same set of labels contains them (their *membership signature*):
+
+| char | contained in labels | signature |
+|---|---|---|
+| `a` | `a-z`, `a` | {a-z, a} |
+| `b`..`z` | `a-z` | {a-z} |
+
+So the classes are `{a}` and `{b..z}` (printed `a` and `b-z`). Now every class is entirely inside or entirely outside every label, so "does label L contain class C?" is answered by testing **one** representative char. The result (real output of `nfa_json_to_min_dfa`, identical to the unminimized one here):
+
+```json
+{"startingState":"S0",
+ "S0":{"isTerminatingState":false,"a-z":"S1"},
+ "S1":{"isTerminatingState":false,"a":"S2","b-z":"S1"},
+ "S2":{"isTerminatingState":true,"a":"S2","b-z":"S1"}}
+```
+
+`ba`: S0 -b→ S1 -a→ S2, accepted. `a`: S0 -a→ S1, rejected. Correct.
+
+### 3.3 The code: `_split_classes`
+
+`src/part2_dfa.py:123-138`:
+
+```python
+label_chars = {lab: label_to_chars(lab) for lab in labels}
+by_signature = {}
+for lab, cs in label_chars.items():
+    for c in cs:
+        by_signature.setdefault(frozenset(
+            l for l, s in label_chars.items() if c in s), set()).add(c)
+classes = [frozenset(cs) for cs in by_signature.values()]
+classes.sort(key=lambda cs: min(_RANK[c] for c in cs))
+```
+
+* The dictionary key is the **signature** `frozenset(labels containing c)`; the value is the class. Chars not used by any label never appear (no class for them).
+* Classes are sorted by smallest char so class indices are deterministic.
+* Complexity is about `|chars used| × |labels|`, at most 62 × (number of distinct labels): trivial.
+
+For `(1|0)*1` there are two labels `1` and `0`, giving classes `{0}` and `{1}` (that is just the lecture's alphabet). For `.` alone the single class is the full 62-char set.
+
+## 4. ε-closure and move
+
+### 4.1 Definitions (lecture table)
+
+| Operation | Definition |
+|---|---|
+| ε-closure(s) | `s` plus every NFA state reachable from `s` using only ε-edges |
+| ε-closure(T) | union of ε-closure(s) for s in T |
+| move(T, a) | set of states reachable from some s in T by one edge labeled `a` |
+| Subset-construction step | `U = ε-closure(move(T, a))` |
+
+### 4.2 `_eps_closure`
+
+`src/part2_dfa.py:180-190`. A depth-first search that only follows ε-edges:
+
+```python
+closure = set(states)
+stack = list(states)
+while stack:
+    s = stack.pop()
+    for t in eps.get(s, ()):
+        if t not in closure:
+            closure.add(t); stack.append(t)
+return frozenset(closure)
+```
+
+* `eps` is built at `src/part2_dfa.py:197`: `eps[s]` = targets of the `"ε"` edges of `s`.
+* The result is a `frozenset` so it can be a dictionary key (a DFA state *is* a set of NFA states).
+* The `if t not in closure` test handles ε-cycles (e.g. the star loop S9 → S1) so the search terminates.
+
+### 4.3 `move`
+
+`src/part2_dfa.py:203-213` is a closure inside `nfa_json_to_dfa`:
+
+```python
+def move(T, ci):
+    rep = next(iter(classes[ci]))          # a class is wholly in or out of each label
+    out = set()
+    for s in T:
+        for lab, t in labelled.get(s, ()):
+            ...
+            if rep in class_label_chars[lab]:
+                out.add(t)
+    return out
+```
+
+The parameter is a **class index** `ci`, not a string. The representative `rep` is any char of the class. Thanks to the split in section 3, testing `rep` is equivalent to testing the whole class. `labelled` (`src/part2_dfa.py:198-199`) holds only non-ε edges. `class_label_chars` is only a cache so each label is parsed once.
+
+Note that move returns the raw target set; the closure is applied afterwards (line 229).
+
+## 5. Subset construction
+
+### 5.1 Algorithm (pseudocode, as in the lecture)
+
+```
+D0       = ε-closure({nfa_start})
+Dstates  = { D0 }          (unmarked)
+while there is an unmarked state T in Dstates:
+    mark T
+    for each input symbol a:
+        U = ε-closure( move(T, a) )
+        if U is empty:  no transition          # <- our deviation: no dead state
+        else:
+            if U not in Dstates: add U (unmarked)
+            Dtran[T, a] = U
+accepting DFA states = those T that contain an NFA accepting state
+```
+
+### 5.2 Code, line by line (`src/part2_dfa.py:193-234`)
+
+| Lines | What | Note |
+|---|---|---|
+| 195 | `start, nfa_accepting, trans = _read_fsm(nfa)` | section 1 |
+| 197-199 | split `trans` into `eps` and `labelled` | ε edges versus symbol edges |
+| 200 | `classes = _split_classes({...all non-ε labels...})` | the alphabet Σ is the list of classes |
+| 215 | `start_set = _eps_closure([start], eps)` | D0 |
+| 216 | `ids = {start_set: 0}` | DFA state number of each frozenset |
+| 217 | `worklist = deque([start_set])` | the unmarked states; FIFO queue, so BFS discovery order |
+| 219-221 | pop `T`, `i = ids[T]` | "mark T" |
+| 222-223 | `if T & nfa_accepting: accepting.add(i)` | set intersection = "T contains an accepting NFA state" |
+| 224 | `delta[i] = {}` | the transition row of the new state |
+| 225-226 | `for ci in range(len(classes)): target = move(T, ci)` | for each symbol |
+| 227-228 | `if not target: continue` | no dead state |
+| 229 | `U = _eps_closure(target, eps)` | |
+| 230-232 | register and enqueue a new `U` | `ids[U] = len(ids)` |
+| 233 | `delta[i][ci] = ids[U]` | |
+| 234 | `return _build_json(0, accepting, delta, classes, "startingState" in nfa)` | rename and emit |
+
+The loop terminates because there are at most `2^n − 1` distinct non-empty subsets.
+
+### 5.3 No dead state: a partial DFA
+
+The textbook DFA is **total**: if `move(T,a)` is empty, the transition goes to `∅`, a trap state that loops on every symbol. We do not create it. A missing transition means "reject immediately" (`src/part2_dfa.py:227-228`; design decision 6 in `DESIGN.md`).
+
+Consequences:
+
+* The result is a *partial* DFA. It accepts exactly the same language, and the assignment's JSON format has no requirement for totality.
+* Fewer states and a more readable graph, especially with 62-char alphabets (a total DFA would need an edge from every state for every un-matched char).
+* The minimal-state counts we report are the minimal **partial** DFA. A textbook total minimal DFA has one more state when a dead state is reachable, e.g. `a+b*` has 3 states for us and 4 in the total version (dead state added).
+* In the minimizer this is handled by treating "missing" as its own pseudo-group (section 6.3), so the two views stay consistent.
+
+## 6. Minimization (partition refinement)
+
+### 6.1 Theory (as in the lecture)
+
+Two DFA states are **equivalent** if, for every input string, both accept or both reject. Algorithm:
+
+1. Start with two groups: accepting and non-accepting.
+2. Split a group if two of its members go to **different groups** on some symbol.
+3. Repeat until no group splits.
+4. Each final group becomes one state of the minimal DFA.
+
+This is Moore's algorithm (and its naive form: every round recomputes every state's signature). Hopcroft's algorithm reaches the same partition faster, `O(n k log n)` instead of Moore's `O(n² k)` worst case, by only refining with respect to the smaller half of each split and by using a worklist. We use the simple Moore-style loop because the slides do and the graphs are small. The output is the same: the unique minimal DFA, up to renaming.
+
+### 6.2 Code: preparing the DFA (`src/part2_dfa.py:241-262`)
+
+* `_read_fsm(dfa_json)` reads the DFA exactly like an NFA (line 243). Values are plain strings, so `_targets` returns one-element lists.
+* `classes = _split_classes(...)` (line 244) is recomputed from the DFA's *labels*. After subset construction and label merging, a label like `b-z` is a union of classes, and splitting again gives the same classes back, so the symbol alphabet is stable.
+* Build `delta[state][class_index] = target` (lines 247-253): for each edge, mark every class that is a subset of the label (`cls <= cs`).
+* Keep only states reachable from the start (lines 255-262), a simple DFS. (Subset construction only generates reachable states already; this makes `minimize_dfa` safe on any input JSON.)
+
+### 6.3 Code: the refinement loop (`src/part2_dfa.py:264-279`)
+
+```python
+group = {s: (1 if s in accepting else 0) for s in states}
+count = len(set(group.values()))
+while True:
+    signature = {
+        s: (group[s],) + tuple(group[delta[s][ci]] if ci in delta[s] else -1
+                               for ci in range(len(classes)))
+        for s in states}
+    numbering = {}
+    new_group = {s: numbering.setdefault(signature[s], len(numbering)) for s in states}
+    if len(numbering) == count:   # stable: no group was split
+        group = new_group
+        break
+    group, count = new_group, len(numbering)
+```
+
+How it maps to the lecture:
+
+| Lecture | Code |
+|---|---|
+| initial partition {accepting, non-accepting} | line 265. If one side is empty it is just dropped (`count` counts only non-empty groups) |
+| "state s goes to group g on symbol a" | `group[delta[s][ci]]` |
+| split a group when members disagree | two states get different **signatures** → different numbers in `numbering` (line 275) |
+| repeat until stable | stop when the number of groups did not grow (line 276) |
+
+The signature starts with the state's **own current group** `group[s]`. That makes every round a *refinement* (groups can only split, never merge), so comparing the group *count* is a correct stability test: the same count means the same partition.
+
+**Missing transition = its own group (`-1`).** If `ci not in delta[s]` the entry is `-1`, a pseudo-group that no real group ever uses. Two states agree on that symbol only if both lack the transition. This is exactly what a dead state would do: a state that rejects on `b` and a state that goes on `b` to a live group must be separated, while two states that both reject on `b` can stay together. It is why dropping the dead state does not change the result.
+
+### 6.4 Code: building the minimal DFA (`src/part2_dfa.py:281-289`)
+
+```python
+rep = {}
+for s in states:
+    rep.setdefault(group[s], s)                 # any member of each group
+min_delta = {g: {ci: group[t] for ci, t in delta[r].items()}
+             for g, r in rep.items()}
+min_accepting = {group[s] for s in states if s in accepting}
+return _build_json(group[start], min_accepting, min_delta, classes, ...)
+```
+
+All members of a group have the same transitions (up to group) by construction, so using the first member `r` as the group's representative is valid. A group is accepting iff its members are (accepting and non-accepting states were separated in round 0, so groups are pure).
+
+### 6.5 Tiny example: `(a|b)*abb`
+
+Unminimized DFA, 5 states (S4 accepting). Rounds (real run):
+
+| Round | Group of S0,S1,S2,S3,S4 | Why |
+|---|---|---|
+| 0 | 0,0,0,0,1 | accepting / not |
+| 1 | 0,0,0,1,2 | S3 goes on `b` to the accepting group; others do not |
+| 2 | 0,1,0,2,3 | S1 goes on `b` to group 1 (S3); S0 and S2 go to group 0 |
+| 3 | unchanged (4 groups) | stable. S0 and S2 merge → 4-state minimal DFA |
+
+The full trace with sets is in [05_worked_example.md](05_worked_example.md).
+
+### 6.6 Is the result really minimal?
+
+Yes, for the partial DFA. Subset construction yields only reachable states, we drop unreachable ones anyway, and partition refinement ends with groups that are distinguishable (any two different groups were separated by some symbol path) and states inside a group that are indistinguishable. This is the Myhill-Nerode argument. The tests check it empirically: `test_minimize_is_idempotent` (`tests/test_part2.py:159-161`) and `test_minimal_sizes` (`tests/test_part2.py:152-157`).
+
+## 7. Merging classes back into readable labels
+
+After subset construction a state may have, for the same target, several classes (e.g. both `a` and `b-z` go to S1). Printing one edge per class would be noisy, so `_build_json` merges them per `(state, target)`:
+
+`src/part2_dfa.py:148-152`:
+
+```python
+merged = {}
+for ci, tgt in delta.get(state, {}).items():
+    merged.setdefault(tgt, set()).update(classes[ci])
+return sorted(merged.items(), key=lambda kv: min(_RANK[c] for c in kv[1]))
+```
+
+Then `chars_to_label` (`src/part2_dfa.py:62-82`) writes the char set compactly:
+
+| Rule | Code | Example |
+|---|---|---|
+| all 62 chars → `.` | lines 65-66 | `.` |
+| sort in canonical order digits, upper, lower | line 67 | `5Za` |
+| a run of consecutive chars **in the same category** of length ≥ 3 becomes `x-y` | 73-78 | `abcd` → `a-d` |
+| shorter runs are listed | line 80 | `ab` → `ab` |
+| a run never crosses digit/upper/lower | `_same_category` in line 75 | `{8,9,A,B}` → `89AB` |
+
+Examples checked by running the code: `{a,b,c,d,5,Z}` → `5Za-d`; `{a,b,5}` → `5ab`; all alphanumerics except `a` → `0-9A-Zb-z`.
+
+Notice that the label order is digits first, so `a-cA-C5` round-trips to `5A-Ca-c` (`tests/test_part2.py:121`). Same set, different text.
+
+Labels on edges of one state are sorted by their smallest char (line 152), so output is deterministic and diff-friendly. DFA values are always plain strings (a DFA has one target per symbol).
+
+## 8. BFS renaming and output
+
+`_build_json` (`src/part2_dfa.py:141-173`):
+
+```python
+names = {start: "S0"}
+queue = deque([start]); order = []
+while queue:
+    s = queue.popleft(); order.append(s)
+    for tgt, _ in outgoing(s):
+        if tgt not in names:
+            names[tgt] = "S%d" % len(names)
+            queue.append(tgt)
+```
+
+* Internal state ids (numbers from `ids` or group numbers) are renamed `S0, S1, …` in breadth-first order from the start, following edges in the sorted-label order of `outgoing`. This is the same naming convention as Part 1 (`DESIGN.md` decision 5).
+* Because `outgoing` is sorted, the numbering is canonical: the same minimal DFA always gets the same names. That is why `minimize_dfa(m) == m` for an already-minimal `m`.
+* The output starts with `"startingState": "S0"` (if the input had it, line 166-167), then each state with `isTerminatingState` first, then its labeled edges (lines 168-172).
+* `src/pipeline.py:27-31` dumps the dictionary with `json.dump(..., indent=2, ensure_ascii=False)`; `ensure_ascii=False` keeps the `ε` readable in the NFA file.
+
+## 9. Complexity
+
+From the lecture's table:
+
+| Step | Cost |
+|---|---|
+| Thompson construction | `O(r)` states for a regex of length `r` (at most about 2 states per symbol/operator) |
+| ε-closure of one set | `O(n + e)` |
+| Subset construction | up to `2^n` DFA states, each needing `O(k·(n+e))` work (`k` = number of classes) |
+| Minimization (Moore) | `O(m² k)` worst case on `m` states; Hopcroft `O(m k log m)` |
+
+**The DFA can be exponentially larger than the NFA.** Classic family: "the k-th symbol from the end is `a`", i.e. `(a|b)*a(a|b)^k`. The DFA has to remember the last `k+1` symbols. Real numbers from our code:
+
+| k | NFA states | DFA states | minimized |
+|---|---|---|---|
+| 1 | 16 | 5 | 4 |
+| 2 | 22 | 9 | 8 |
+| 3 | 28 | 17 | 16 |
+| 4 | 34 | 33 | 32 |
+| 5 | 40 | 65 | 64 |
+| 6 | 46 | 129 | 128 |
+
+The NFA grows linearly (+6 per step); the minimal DFA doubles (`2^(k+1)` states). The unminimized DFA has exactly one more (`2^(k+1)+1`): the start subset D0 is a separate state that minimization merges with an equivalent one. Minimization cannot remove the exponential blow-up: this language genuinely needs `2^(k+1)` states.
+
+## 10. Likely TA questions
+
+**Q: Is the result really minimal?**
+Yes, as a partial DFA. Round 0 separates accepting from non-accepting, each round only splits groups whose members disagree on some symbol's target group, and the loop stops at a fixed point; states in the same final group are indistinguishable (Myhill-Nerode). Evidence: idempotence test and the known sizes (4 for `(a|b)*abb`). See 6.6.
+
+**Q: Why no dead state?**
+A missing transition already means "reject". A dead state adds states and 62-symbol edges but no information. The minimizer treats "missing" as its own group (`-1`, `src/part2_dfa.py:271-272`), which gives the same answer a dead state would. If you want the textbook total DFA, add one state and make every missing class go to it; that increases every state count in this document by exactly one when a dead state is reachable.
+
+**Q: How do you handle `.`?**
+`label_to_chars(".")` returns the 62-char `UNIVERSE` (`src/part2_dfa.py:36-37`). It is split against the other labels like any set (e.g. `a.b` has labels `a`, `.`, `b`; class `a` has signature {a,.}, class `b` {.,b}, and the other 60 chars {.}). On output, a set equal to the whole universe prints as `.` again (line 65-66). Note: "any char" means any *alphanumeric* in this assignment.
+
+**Q: What if two NFA labels overlap?**
+That is exactly what `_split_classes` is for (section 3): chars with the same membership signature form one class, so every class is wholly inside or outside every label and the DFA is deterministic.
+
+**Q: Why is the `a+b*` minimal DFA 3 states?**
+NFA language: one or more `a`, then any number of `b`. Distinguishable situations: (1) nothing read yet: not accepting, `a` allowed, `b` fails. (2) in the `a`-part: accepting, both `a` and `b` allowed. (3) in the `b`-part: accepting, only `b` allowed (`a` fails). States 2 and 3 differ because `a` leads somewhere from 2 but nowhere from 3; state 1 differs from both by being non-accepting. A fourth, the dead state, would be reached by e.g. `b` first, but we omit it. Real output:
+```json
+"S0":{"isTerminatingState":false,"a":"S1"},
+"S1":{"isTerminatingState":true,"a":"S1","b":"S2"},
+"S2":{"isTerminatingState":true,"b":"S2"}
+```
+(In the unminimized DFA the same three states appear, so the minimizer had nothing to merge; the test comment at `tests/test_part2.py:154` states the same reasoning.)
+
+**Q: Why do you rerun `_split_classes` inside `minimize_dfa`?**
+So `minimize_dfa` can accept any DFA JSON, not only ours. The DFA's labels may themselves overlap if hand-written.
+
+**Q: What stops the worklist loop from running forever?**
+There are only finitely many subsets of NFA states, and `ids` remembers each one (`src/part2_dfa.py:230-232`).
+
+**Q: Why use a representative character in `move`?**
+Because after the split, a class is entirely inside or outside each label; one member decides for all (`src/part2_dfa.py:205`).
+
+**Q: What is the DFA state identity?**
+A `frozenset` of NFA state names (hashable, order-free). Two closures with the same members are the same DFA state.
+
+**Q: How do you know the DFA is equivalent to the NFA?**
+`test_language_equivalence` (`tests/test_part2.py:171-181`) enumerates all words up to length 5 over `01ab` and compares NFA, DFA and minimized DFA acceptance.
+
+**Q: Where does the Thompson NFA's ε-structure matter?**
+The only ε-specific code in Part 2 is the line that separates the edges (`src/part2_dfa.py:197-199`) and `_eps_closure`; everything else sees symbol edges only. See [02](02_part1_regex_parsing_and_thompson.md) for how the ε edges are generated.
+
+## 11. Things to be aware of (honest notes)
+
+* `label_to_chars("0-z")` returns an empty set instead of an error (cross-category range). Part 1 rejects such brackets, so it cannot occur from the regex path (`[0-z]` fails with "range 0-z mixes categories"), only from hand-written JSON.
+* `_read_fsm` would raise `KeyError` if a transition targets a state that has no entry in the JSON (`delta[stack.pop()]`, line 258). The inputs we produce never do this.
+* The `.` universe is only 62 alphanumerics (`src/part2_dfa.py:22-26`); characters outside it are never matched.

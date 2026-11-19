@@ -23,6 +23,19 @@ python convert.py "(a|b)*abb" -o some_folder
 python -m unittest discover -s tests          # 24 tests
 ```
 
+## Documentation (concepts + code)
+Start at [`docs/01_overview.md`](docs/01_overview.md). Each doc explains the theory, then points at the exact lines that implement it.
+
+| Doc | Topic |
+|---|---|
+| [01 Overview](docs/01_overview.md) | pipeline, file map, JSON format, design decisions |
+| [02 Part 1](docs/02_part1_regex_parsing_and_thompson.md) | grammar, validation, AST, every Thompson rule |
+| [03 Part 2](docs/03_part2_subset_construction_and_minimization.md) | ε-closure, subset construction, minimization |
+| [04 Viz / notebook / CLI](docs/04_visualization_notebook_and_cli.md) | Graphviz, pipeline, notebook generation, tests |
+| [05 Worked example](docs/05_worked_example.md) | `(1\|0)*1` and `(a\|b)*abb` traced step by step against the lecture |
+| [06 Open issue](docs/06_open_issue_stacked_quantifiers.md) | stacked quantifiers (`a**`, `a+?`, …): undecided |
+| [architecture.drawio](docs/architecture.drawio) | 4-page system diagram (open at [app.diagrams.net](https://app.diagrams.net) → *File → Open from device*) |
+
 ## Layout
 | Path | What |
 |---|---|

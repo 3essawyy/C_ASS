@@ -10,7 +10,7 @@ from part2_dfa import (EPSILON, UNIVERSE, chars_to_label, label_to_chars,  # noq
                        minimize_dfa, nfa_json_to_dfa, nfa_json_to_min_dfa)
 from visualize import render_fsm  # noqa: E402
 
-SCRATCH = "/tmp/claude-0/-home-user-C-ASS/eaf96749-a2d2-5884-b26c-9422283b550e/scratchpad"
+SCRATCH = os.path.join(tempfile.gettempdir(), "regex_dfa_test_renders")
 
 # (1|0)*1 as in the lecture: states A..J
 LECTURE_NFA = {
