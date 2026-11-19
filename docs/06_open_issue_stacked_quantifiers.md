@@ -10,7 +10,8 @@
 > (The file name is kept so existing links still work.)
 
 Sources: `Programming Assignment.pdf` (the spec), Lecture 3 slides 26-32 (Thompson's
-construction), and a friend's notebook from last semester, used only as a cross-check.
+construction), a friend's notebook from last semester (cross-check only), and Hana's
+submission (`Compilers Assignment.zip`), which we aligned with in §7.
 
 ## 1. Decisions at a glance
 
@@ -26,8 +27,8 @@ construction), and a friend's notebook from last semester, used only as a cross-
 | D8 | Epsilon in JSON | the key `"ε"` | done |
 | D9 | State names | `S0..Sn` in BFS order from the start | done |
 
-Section 4 lists one place where our star/plus loop edge differs from the slides. It needs to
-be checked against the slide images.
+Section 4 records why the star/plus loop edge stays as is. Section 7 is the agreed
+alignment between Yousef's and Hana's submissions.
 
 ## 2. Each decision and its defense
 
@@ -150,26 +151,22 @@ be checked against the slide images.
 - **"Why does your NFA have an ε between A and B?"** → slide 27 (D4).
 - **"Why a list in the JSON?"** → a JSON object can't repeat a key (D7).
 
-## 4. ⚠️ Open item: the star/plus loop edge versus the slides
+## 4. Star/plus loop edge: kept as is (resolved)
 
-While writing the defense for slide 32 I re-read slides 28, 31 and 32 (the transcribed
-figures in `Lec03 - Lexical Analysis 2.md`). They appear to differ from `DESIGN.md` item 3 in
-two places:
+The transcribed lecture figures (slides 28, 31) suggest the star's loop-back edge may return
+to the **new start** `s`, while our code (`DESIGN.md` item 3) returns to the **inner start**
+(`A.accept -ε-> A.start`, `src/part1_thompson.py:197`). Both accept the same language, so
+the minimized DFA is unaffected; only NFA state numbering and edges differ.
 
-| Rule | Lecture (as transcribed) | Our code |
-|---|---|---|
-| Star `A*` loop | `a2 -ε-> s`: back to the **new start** `s` (slide 28), and `G -ε-> A` on slide 31 | `A.accept -ε-> A.start`: back to the **inner start** |
-| `?` in `-?` (slide 32) | Drawn as `-` **or** ε between the same two states (no extra states) | New `s` and `f` plus ε edges |
+**Decision: keep the inner-start loop.** The slide 28 drawing is too fuzzy to rely on, and
+three independent implementations agree on the inner start: Yousef's, Hana's (her own code
+comment says the loop goes to the start of the old NFA, not the new one) and the friend's
+notebook. If the TA ever shows a lecture-style drawing, the fix is one line (`a_s` → `s`)
+plus the `DESIGN.md` item 3 text.
 
-Both versions accept the same language, so the minimized DFA is unaffected. But the NFA's
-state count, state numbering and edges differ. The task says to follow the algorithm
-"exactly", and if the TA compares against the lecture's drawing, the loop target matters.
-
-**These figures are AI transcriptions of the slides, so verify them against the slide
-images before changing anything.** If the slide really loops to the new start, the fix is
-one line in `build_nfa` (`src/part1_thompson.py:197`): change `a_s` to `s`. `DESIGN.md`
-item 3 and `README.md` ("Thompson rules follow the lecture slides") would then need
-updating. No code was changed for this.
+The `?` shortcut drawn on slide 32 (`-` or ε between the same two states) is a lecture
+simplification; we build `?` from the star skeleton (D6) so one rule covers all three
+operators.
 
 ## 5. Evidence for D2: where stacked quantifiers disagree
 
@@ -217,3 +214,52 @@ With D2 implemented, this script now raises `RegexError` on every row, which is 
 1. What key should the epsilon transition use in the JSON? (We use `"ε"`.)
 2. May a state have several targets for one symbol as a list? (We use a list for 2+.)
 3. Is a bracket expression expected as one edge (as on slide 32) or one edge per character?
+
+## 7. Team alignment: Yousef's and Hana's submissions (agreed)
+
+Two submissions exist for the same assignment. Where they differed, **Yousef's choices are the
+agreed ones**. Hana's code was compared by reading it (her `Compilers Assignment.zip`); it has
+not been changed.
+
+### 7.1 Already the same in both
+
+| Point | Both do |
+|---|---|
+| Concatenation | ε edge from `A.accept` to `B.start`, no state merging |
+| Star/plus loop target | back to the inner start (see §4) |
+| `?` and `+` | star skeleton minus one edge |
+| Spaces | rejected as invalid characters |
+| Several targets in the JSON | list for 2+, string for 1 |
+| Epsilon key | `"ε"` |
+| Brackets | one edge for the whole bracket (slide 32) |
+
+### 7.2 Differences and the agreed resolution
+
+| # | Point | Agreed (Yousef's way) | What Hana's code needs |
+|---|---|---|---|
+| 1 | Stacked quantifiers | Reject `a**`, `a+?`, … (D2) | Add the check; a leading quantifier (`*a`) must give a clean error instead of an `IndexError` |
+| 2 | Bracket label | Inner text without brackets: `"A-Za-z"` (D1) | Strip `[` and `]` when creating the edge label |
+| 3 | Concat inside brackets | Never insert concatenation inside `[...]` | `insert_concat` must skip bracket contents. Today `[A-Za-z]+[0-9]*` becomes `[A-Z&a-z]+&[0-9]*` and `[a-cA-C5]` becomes `[a-c&A-C&5]` |
+| 4 | `.` and ranges in Part 2 | Expand `.` to the 62 alphanumerics, parse range labels, split overlapping classes | Part 2 must understand class labels (no such handling found in her code; not tested) |
+| 5 | NFA JSON state names | `S0..Sn` in BFS order from the start (D9) | Rename states before writing the JSON (today: start is `"s6"`, lowercase, set order) |
+| 6 | Invalid regex | Raise an error with the position; reject `a\|\|b`, `\|a`, `()`, `[]`, `*a` (`DESIGN.md` item 9) | Add the missing checks and stop returning `None` (the runner crashes on it) |
+| 7 | Re-running in one session | Stateless, no globals | Reset the state counter, stack and state set on every run |
+| 8 | Min-DFA labels | Merge symbols going to the same target into ranges (`DESIGN.md` item 6) | Group edges by target and compress them |
+
+Points 4 and 8 are the large ones (porting the label handling into Hana's Part 2); the other six
+are small fixes.
+
+### 7.3 Evidence for point 3
+
+Running a copy of Hana's `insert_concat` (the pure string function, on its own):
+
+```
+'[A-Za-z]+[0-9]*' -> '[A-Z&a-z]+&[0-9]*'
+'[a-cA-C5]'       -> '[a-c&A-C&5]'
+'[ab]'            -> '[a&b]'
+'[0-9]'           -> '[0-9]'
+```
+
+Single-range classes survive; any class with two adjacent alphanumeric items gets a stray `&`
+in its edge label.
+
