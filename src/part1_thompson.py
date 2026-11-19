@@ -8,7 +8,7 @@ Supported syntax: alphanumerics, '|', '(...)', '[...]' (single chars and ranges)
 Grammar (precedence: postfix > concatenation > '|'):
     alt     := concat ('|' concat)*
     concat  := postfix+
-    postfix := atom ('*' | '+' | '?')*
+    postfix := atom ('*' | '+' | '?')?           # one quantifier at most (a**, a+? are errors)
     atom    := alnum | '.' | '[' items ']' | '(' alt ')'
     items   := (alnum | alnum '-' alnum)+        # range ends in the same category, x <= y
 """
@@ -63,12 +63,15 @@ class _Parser:
             node = ("concat", node, self.postfix())     # left-associative
         return node
 
-    # postfix := atom ('*' | '+' | '?')*
+    # postfix := atom ('*' | '+' | '?')?    (at most ONE quantifier; stacking is rejected)
     def postfix(self):
         node = self.atom()
-        while self.peek() in ("*", "+", "?"):           # None is never in this tuple
+        if self.peek() in ("*", "+", "?"):              # None is never in this tuple
             node = ({"*": "star", "+": "plus", "?": "opt"}[self.peek()], node)
             self.pos += 1
+            if self.peek() in ("*", "+", "?"):
+                self.fail(f"repeated quantifier '{self.peek()}' (stacking like a**, a+? is not "
+                          "allowed; use parentheses, e.g. (a*)*)")
         return node
 
     # atom := alnum | '.' | '[' items ']' | '(' alt ')'

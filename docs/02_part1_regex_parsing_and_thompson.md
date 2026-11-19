@@ -71,7 +71,7 @@ From the docstring (`src/part1_thompson.py:8-13`):
 ```
 alt     := concat ( '|' concat )*
 concat  := postfix+
-postfix := atom ( '*' | '+' | '?' )*
+postfix := atom ( '*' | '+' | '?' )?          # at most one quantifier
 atom    := alnum | '.' | '[' items ']' | '(' alt ')'
 items   := ( alnum | alnum '-' alnum )+     # range ends in same category, x <= y
 ```
@@ -128,7 +128,7 @@ def postfix(self):
 ```
 (`src/part1_thompson.py:67-72`)
 
-Because it is a loop, `a**` and `a+?` are accepted and produce nested nodes (see Q&A).
+`postfix()` takes at most one quantifier and then raises `RegexError` if another follows, so `a**` and `a+?` are rejected. Nesting needs parentheses: `(a*)*`, `(a+)?` (see Q&A and [06](06_open_issue_stacked_quantifiers.md)).
 
 **`atom`**: the dispatch on the first character (`src/part1_thompson.py:75-100`):
 
@@ -403,7 +403,7 @@ Let us check each against the rules above, and against the code's real output.
 
    `states = 2 * (#symbols + #union + #star/plus/opt)` <= `2 * (#symbols + #operators)`.
 
-   Measured: `a|b` 6 states (bound 6), `(a|b)*abb` 14 (bound 14), `[A-Za-z]+[0-9]*` 8 (bound 8), `a**` 6 (bound 6), `(a*b)*` 8. The bound is tight if concatenations are not counted as operators; counting them it is merely an upper bound.
+   Measured: `a|b` 6 states (bound 6), `(a|b)*abb` 14 (bound 14), `[A-Za-z]+[0-9]*` 8 (bound 8), `(a*)*` 6 (bound 6), `(a*b)*` 8. The bound is tight if concatenations are not counted as operators; counting them it is merely an upper bound.
 6. **Edge count** is at most about 2x the states, since out-degree <= 2.
 
 These properties are exactly what makes the later steps easy: the epsilon-closure in Part 2 never fans out by more than 2 per state.
@@ -484,7 +484,7 @@ Because the assignment asks for Thompson's construction as in the lecture, and P
 It is the usual convention, it matches how the `while` loops in `alt` and `concat` naturally build the tree (`node = (op, node, next)`), and it makes the AST, and therefore the state numbering, unique. It does not change the accepted language, since union and concatenation are associative.
 
 **Q: What happens with `a**`?**
-It is accepted. `postfix()` loops, so the AST is `('star', ('star', ('sym','a')))`. The NFA has 6 states and 9 edges (inner star: 4 states, 5 edges; outer star adds 2 states, 4 edges) and accepts the same language as `a*`. The inner accept is still inside the fragment, so there is no infinite ε-loop problem: the closure computation in Part 2 handles cycles with a visited set.
+It is rejected: `postfix()` allows one quantifier per atom and fails on the second, with the message `repeated quantifier '*' ... at position 2`. The PDF's syntax table lists `? * +` one at a time, and Python's `re` also rejects `a**` ("multiple repeat"). The same language is still writable as `(a*)*`, where the group is an atom and the outer `*` applies once (6 states, 9 edges). Reasoning for every such choice: [06](06_open_issue_stacked_quantifiers.md).
 
 **Q: Why does concatenation add an ε edge instead of merging two states?**
 See 6.2. It is how the slides do it, and it can never create unwanted edges by merging.

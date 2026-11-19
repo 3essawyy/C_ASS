@@ -226,7 +226,7 @@ python -m unittest discover -s tests          # 24 tests: part1 (10), part2 (10)
 3. [`03_part2_subset_construction_and_minimization.md`](03_part2_subset_construction_and_minimization.md): epsilon-closure, `move`, subset construction, class splitting, partition refinement.
 4. [`04_visualization_notebook_and_cli.md`](04_visualization_notebook_and_cli.md): Graphviz drawing, `pipeline.run`, CLI, how the notebook is generated.
 5. [`05_worked_example.md`](05_worked_example.md): one regex followed end to end, with all intermediate tables.
-6. [`06_open_issue_stacked_quantifiers.md`](06_open_issue_stacked_quantifiers.md): **open issue**. How `a**`, `a+?`, `a??` and similar inputs are handled, where dialects disagree, and the options.
+6. [`06_open_issue_stacked_quantifiers.md`](06_open_issue_stacked_quantifiers.md): **decision log**. Every ambiguous requirement (brackets, stacked quantifiers like `a**`, spaces, JSON shapes, ...) with our choice and its defense.
 7. [`architecture.drawio`](architecture.drawio): the system diagrams (open at app.diagrams.net).
 
 Suggested path before meeting the TA: read 01, then 02, then trace a tiny regex such as `a|b` by hand through 05 while keeping the code open.

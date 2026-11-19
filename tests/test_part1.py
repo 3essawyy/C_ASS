@@ -8,9 +8,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from part1_thompson import RegexError, parse, regex_to_nfa_json  # noqa: E402
 
 INVALID = ["", "[A-Za-z", "a)", "(a", "()", "[]", "a||b", "|a", "a|", "*a", "(|a)",
-           "(*a)", "a-b", "[z-a]", "[a-]", "[-a]", "[a-Z]", "a b", "a$"]
+           "(*a)", "a-b", "[z-a]", "[a-]", "[-a]", "[a-Z]", "a b", "a$",
+           "a**", "a+*", "a+?", "a??", "a?+", "a***", "[a]*?", ".**"]
 VALID = ["[A-Za-z]+[0-9]*", "a|b|c", "((ABC)|(abc))", "[a-cA-C5]", "a.c", "a?", "A*", "A+",
-         "(a|b)*abb", "a**", "(1|0)*1"]
+         "(a|b)*abb", "(a*)*", "(a+)?", "(1|0)*1"]
 
 
 def states(j):
@@ -123,11 +124,10 @@ class TestPart1(unittest.TestCase):
         self.assertIn(".", labels)
 
     def test_against_python_re(self):
-        cases = ["a", "ab", "a|b", "a*", "a+", "a?", "(a|b)*abb", "a**", "(1|0)*1", "a.c",
+        cases = ["a", "ab", "a|b", "a*", "a+", "a?", "(a|b)*abb", "(a*)*", "(1|0)*1", "a.c",
                  "[a-c]+1*", "((ab)|(ba))", "[a-b1]?a", "(a|b)+.", "a|b|c", "(a*b)*", "A*"]
         for r in cases:
-            # Python rejects stacked quantifiers, so a** is written (?:a*)*
-            py = "(?:a*)*" if r == "a**" else r.replace(".", "[A-Za-z0-9]")
+            py = r.replace(".", "[A-Za-z0-9]")
             pyre = re.compile(py)
             j = regex_to_nfa_json(r)
             for n in range(6):
