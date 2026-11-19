@@ -43,10 +43,15 @@ class _Parser:
         self.pos = 0
 
     def peek(self):
-        return self.text[self.pos] if self.pos < len(self.text) else None
+        if self.pos < len(self.text):
+            return self.text[self.pos]
+        else:
+            return None                                 # end of input
 
     def fail(self, msg, pos=None):
-        raise RegexError(f"{msg} at position {self.pos if pos is None else pos}")
+        if pos is None:
+            pos = self.pos                              # default: report the current position
+        raise RegexError(f"{msg} at position {pos}")
 
     # alt := concat ('|' concat)*
     def alt(self):
@@ -67,7 +72,13 @@ class _Parser:
     def postfix(self):
         node = self.atom()
         if self.peek() in ("*", "+", "?"):              # None is never in this tuple
-            node = ({"*": "star", "+": "plus", "?": "opt"}[self.peek()], node)
+            if self.peek() == "*":
+                kind = "star"
+            elif self.peek() == "+":
+                kind = "plus"
+            else:
+                kind = "opt"                            # the only one left is '?'
+            node = (kind, node)
             self.pos += 1
             if self.peek() in ("*", "+", "?"):
                 self.fail(f"repeated quantifier '{self.peek()}' (stacking like a**, a+? is not "
@@ -106,7 +117,7 @@ class _Parser:
         open_pos = self.pos
         self.pos += 1                                   # skip '['
         start = self.pos
-        count = 0
+        count = 0                                       # items read so far (a char or a whole range)
         while True:
             c = self.peek()
             if c is None:
@@ -118,16 +129,19 @@ class _Parser:
                           "(only letters, digits and ranges like a-z are allowed)")
             self.pos += 1
             if self.peek() == "-":                      # a range  c-hi
-                hi = self.text[self.pos + 1] if self.pos + 1 < len(self.text) else None
+                if self.pos + 1 < len(self.text):
+                    hi = self.text[self.pos + 1]        # the character after the '-'
+                else:
+                    hi = None                           # the '-' is the last character
                 if hi is None or hi not in ALNUM:
                     self.fail(f"range starting with {c!r} needs a letter or digit after '-'",
                               self.pos + 1)
-                if _category(c) != _category(hi):
-                    self.fail(f"range {c}-{hi} mixes categories (digit/lower/upper)", self.pos + 1)
-                if c > hi:
-                    self.fail(f"range {c}-{hi} is reversed", self.pos + 1)
-                self.pos += 2
-            count += 1
+                if _category(c) != _category(hi):       # both ends must be digit/lower/upper alike
+                    self.fail(f"range {c}-{hi} mixes categories (digit/lower/upper)", self.pos + 1)  # a-Z, a-5
+                if c > hi:                              # safe to compare now: same category
+                    self.fail(f"range {c}-{hi} is reversed", self.pos + 1)                           # z-a
+                self.pos += 2                           # skip the '-' and the end character
+            count += 1                                  # one item done: 'a' or 'a-c' both count as 1
         if count == 0:
             self.fail("empty bracket expression []", open_pos)
         label = self.text[start:self.pos]               # inner text exactly as written
@@ -142,7 +156,10 @@ def parse(regex: str):
     p = _Parser(regex)
     node = p.alt()
     if p.peek() is not None:                            # only an unmatched ')' can stop alt()
-        p.fail(f"unexpected '{p.peek()}'" + (" (no matching '(')" if p.peek() == ")" else ""))
+        message = f"unexpected '{p.peek()}'"
+        if p.peek() == ")":
+            message += " (no matching '(')"
+        p.fail(message)
     return node
 
 
@@ -216,7 +233,9 @@ def nfa_to_json(nfa: NFA) -> dict:
     """
     out_edges = {}                                      # state -> [(label, dst)] in insertion order
     for src, label, dst in nfa.transitions:
-        out_edges.setdefault(src, []).append((label, dst))
+        if src not in out_edges:
+            out_edges[src] = []                             # first edge leaving this state
+        out_edges[src].append((label, dst))
 
     names = {nfa.start: "S0"}
     queue = [nfa.start]
@@ -233,9 +252,14 @@ def nfa_to_json(nfa: NFA) -> dict:
         entry = {"isTerminatingState": state == nfa.accept}
         grouped = {}
         for label, dst in out_edges.get(state, []):
-            grouped.setdefault(label, []).append(names[dst])
+            if label not in grouped:
+                grouped[label] = []                         # first edge with this label
+            grouped[label].append(names[dst])
         for label, targets in grouped.items():
-            entry[label] = targets[0] if len(targets) == 1 else targets
+            if len(targets) == 1:
+                entry[label] = targets[0]                   # one target: a plain string
+            else:
+                entry[label] = targets                      # two or more: a list
         result[names[state]] = entry
     return result
 
