@@ -1,0 +1,16 @@
+{
+  "startingState": "S0",
+  "S0": {
+    "isTerminatingState": false,
+    "A-Za-z": "S1"
+  },
+  "S1": {
+    "isTerminatingState": true,
+    "0-9": "S2",
+    "A-Za-z": "S1"
+  },
+  "S2": {
+    "isTerminatingState": true,
+    "0-9": "S2"
+  }
+}

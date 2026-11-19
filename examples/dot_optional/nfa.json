@@ -1,0 +1,37 @@
+{
+  "startingState": "S0",
+  "S0": {
+    "isTerminatingState": false,
+    "a": "S1"
+  },
+  "S1": {
+    "isTerminatingState": false,
+    "ε": "S2"
+  },
+  "S2": {
+    "isTerminatingState": false,
+    ".": "S3"
+  },
+  "S3": {
+    "isTerminatingState": false,
+    "ε": "S4"
+  },
+  "S4": {
+    "isTerminatingState": false,
+    "ε": [
+      "S5",
+      "S6"
+    ]
+  },
+  "S5": {
+    "isTerminatingState": false,
+    "c": "S7"
+  },
+  "S6": {
+    "isTerminatingState": true
+  },
+  "S7": {
+    "isTerminatingState": false,
+    "ε": "S6"
+  }
+}

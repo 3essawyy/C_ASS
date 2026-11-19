@@ -1,0 +1,23 @@
+{
+  "startingState": "S0",
+  "S0": {
+    "isTerminatingState": false,
+    "a": "S1",
+    "b": "S0"
+  },
+  "S1": {
+    "isTerminatingState": false,
+    "a": "S1",
+    "b": "S2"
+  },
+  "S2": {
+    "isTerminatingState": false,
+    "a": "S1",
+    "b": "S3"
+  },
+  "S3": {
+    "isTerminatingState": true,
+    "a": "S1",
+    "b": "S0"
+  }
+}

@@ -86,8 +86,9 @@ class _Parser:
             self.pos += 1
             node = self.alt()
             if self.peek() != ")":
-                self.fail(f"missing ')' to close '(' from position {open_pos}"
-                          if self.peek() is None else f"unexpected '{self.peek()}', expected ')'")
+                if self.peek() is None:
+                    self.fail("missing ')' to close the '('", pos=open_pos)
+                self.fail(f"unexpected '{self.peek()}', expected ')'")
             self.pos += 1
             return node
         if c in "*+?":
@@ -106,7 +107,7 @@ class _Parser:
         while True:
             c = self.peek()
             if c is None:
-                self.fail(f"missing ']' for '[' opened at position {open_pos}")
+                self.fail("missing ']' to close the '['", pos=open_pos)
             if c == "]":
                 break
             if c not in ALNUM:
