@@ -149,14 +149,29 @@ So the classes are `{a}` and `{b..z}` (printed `a` and `b-z`). Now every class i
 ### 3.3 The code: `_split_classes`
 
 ```python
-label_chars = {lab: label_to_chars(lab) for lab in labels}
-by_signature = {}
-for lab, cs in label_chars.items():
-    for c in cs:
-        by_signature.setdefault(frozenset(
-            l for l, s in label_chars.items() if c in s), set()).add(c)
-classes = [frozenset(cs) for cs in by_signature.values()]
-classes.sort(key=lambda cs: min(_RANK[c] for c in cs))
+label_chars = {}
+for lab in labels:
+    label_chars[lab] = label_to_chars(lab)      # "a-c" -> {a, b, c}
+
+all_chars = set()
+for chars in label_chars.values():
+    all_chars.update(chars)
+
+by_signature = {}                               # signature -> chars with that signature
+for c in all_chars:
+    signature = set()
+    for lab in label_chars:
+        if c in label_chars[lab]:
+            signature.add(lab)                  # this label contains c
+    key = frozenset(signature)
+    if key not in by_signature:
+        by_signature[key] = set()
+    by_signature[key].add(c)
+
+classes = []
+for chars in by_signature.values():
+    classes.append(frozenset(chars))
+classes.sort(key=smallest_rank)                 # smallest_rank(cls) = lowest _RANK in the class
 ```
 
 * The dictionary key is the **signature** `frozenset(labels containing c)`; the value is the class. Chars not used by any label never appear (no class for them).
@@ -164,6 +179,37 @@ classes.sort(key=lambda cs: min(_RANK[c] for c in cs))
 * Cost is about `|chars used| × |labels|`, at most 62 × (number of distinct labels): trivial.
 
 For `(1|0)*1` there are two labels `1` and `0`, giving classes `{0}` and `{1}` (that is just the lecture's alphabet). For `.` alone the single class is the full 62-char set.
+
+### 3.4 Labels, classes and edges
+
+Three words that are easy to mix up:
+
+| Thing | What it is | Example |
+|---|---|---|
+| **label** | the text on an edge, a key inside a state's JSON object (the written form) | `a-c` |
+| **class** | a set of characters the automaton cannot tell apart, used as one input symbol (the real meaning) | `{b, c}` |
+| **edge / transition** | (from-state, input, to-state) | `S0 --a-c--> S1` |
+
+* The DFA's alphabet is the list of classes. `delta[state][class] = target` is "where do I go on this input".
+* An edge uses a class (or, once written out, a label). Many edges can use the same class.
+* The `labels` given to `_split_classes` are the distinct keys of the NFA's edges, **excluding ε**.
+* At the end, `outgoing` (section 8) joins the classes of one state that share a target back into one label, so one drawn arrow can cover several classes.
+
+A label does not fix its own classes: the classes depend on which other labels are present. Real runs of `_split_classes` for one label alone, and together with a second label `b`:
+
+| Label | Stands for | Classes (label alone) | Classes (together with label `b`) |
+|---|---|---|---|
+| a single char, `a` | just that character | `{a}` | `{a}`, `{b}` |
+| a range, `a-c` | a, b, c | `{a,b,c}` | `{a,c}`, `{b}` |
+| a bracket's contents, `a-cA-C5` | the ranges plus single chars written together | `{5,A,B,C,a,b,c}` | `{5,A,B,C,a,c}`, `{b}` |
+| `.` | any of the 62 alphanumerics | `{all 62}` | `{the other 61}`, `{b}` |
+| `ε` | no input at all (an NFA-only move) | none | none |
+
+* **Alone:** one label gives exactly one class, the whole set it stands for. Nothing can separate its characters yet.
+* **With `b`:** a label that contains `b` is cut into "the part with `b`" and "the part without". `a` does not contain `b`, so it stays its own class beside `{b}`.
+* **ε** has no characters, so it never forms a class.
+
+Example with only single-character labels: for `((0|1)+|(a|b)+)*(iloveyou)?` the 11 distinct labels `0 1 a b i l o v e y u` give 11 one-character classes, so splitting does nothing. The minimized DFA then has a loop labelled `01ab` (four classes, one arrow) and a chain `i l o v e y o u`.
 
 ## 4. ε-closure and move
 
@@ -396,6 +442,107 @@ while queue:
 * Because `outgoing` is sorted, the numbering is canonical: the same minimal DFA always gets the same names.
 * The output starts with `"startingState": "S0"` (if the input had it), then each state with `isTerminatingState` first, then its labeled edges.
 * `run()` (cell 9) dumps the dictionary with `json.dump(..., indent=2, ensure_ascii=False)`; `ensure_ascii=False` keeps the `ε` readable in the NFA file.
+
+### 8.1 In words: what `outgoing` and `_build_json` do
+
+The machine's *behavior* is already decided before `_build_json` runs. `_build_json` only decides how to **write it down**:
+
+* **`outgoing(state)`** answers "from this state, which characters lead to which target?". Classes that go to the same target are pooled into one arrow, and the pooled characters become its label (`chars_to_label`). The arrows come out sorted by their smallest character, so the answer is always the same.
+* **`_build_json`** gives the states friendly names (`S0` = start, then in the order a reader meets them), asks `outgoing` for each state's arrows, marks accepting states with `isTerminatingState`, and writes the assignment's format.
+
+Splitting into classes (section 3) makes the algorithm correct; `outgoing` glues the classes back together so the output stays readable. Nothing is lost: `a-c` is just `a`, `b`, `c` written compactly.
+
+### 8.2 Two samples (real runs of `_build_json`)
+
+The state ids below (`P`, `Q`, `5`, `8`) are made up on purpose: `_build_json` accepts any ids. The first diagram of each sample is the **internal** machine before renaming, the second is the JSON it produces.
+
+**Sample 1: merging classes, renaming, accepting state**
+
+Input:
+
+```python
+classes   = [ {0..9}, {a,b,c}, {x} ]            # class 0, 1, 2
+start     = "P"
+accepting = {"Q"}
+delta     = {"P": {0: "Q", 1: "Q", 2: "R"},     # P: digits -> Q, a-c -> Q, x -> R
+             "Q": {0: "Q"},                     # Q: digits -> Q
+             "R": {}}
+with_start_key = True
+```
+
+Internal machine (one arrow per class):
+
+```mermaid
+flowchart LR
+    start(( )) --> P
+    P -->|"class 0: 0-9"| Q((("Q")))
+    P -->|"class 1: a-c"| Q
+    P -->|"class 2: x"| R
+    Q -->|"class 0: 0-9"| Q
+```
+
+Output:
+
+```json
+{"startingState": "S0",
+ "S0": {"isTerminatingState": false, "0-9a-c": "S1", "x": "S2"},
+ "S1": {"isTerminatingState": true,  "0-9": "S1"},
+ "S2": {"isTerminatingState": false}}
+```
+
+```mermaid
+flowchart LR
+    start(( )) --> S0
+    S0 -->|"0-9a-c"| S1((("S1")))
+    S0 -->|"x"| S2
+    S1 -->|"0-9"| S1
+```
+
+* P's two arrows to Q (digits and `a-c`) are pooled into one label, `0-9a-c`. Each run of three or more characters becomes a range.
+* Naming order: P is `S0`, Q is `S1`, R is `S2`. Only Q is accepting.
+
+**Sample 2: accepting start state, self-loop, short run, no start key**
+
+Input:
+
+```python
+classes   = [ {a}, {b}, {c} ]
+start     = 5
+accepting = {5}
+delta     = {5: {0: 5, 1: 8, 2: 8},             # 5: a -> 5, b -> 8, c -> 8
+             8: {0: 5}}                         # 8: a -> 5
+with_start_key = False
+```
+
+Internal machine:
+
+```mermaid
+flowchart LR
+    start(( )) --> n5
+    n5((("5"))) -->|"class 0: a"| n5
+    n5 -->|"class 1: b"| n8(("8"))
+    n5 -->|"class 2: c"| n8
+    n8 -->|"class 0: a"| n5
+```
+
+Output:
+
+```json
+{"S0": {"isTerminatingState": true,  "a": "S0", "bc": "S1"},
+ "S1": {"isTerminatingState": false, "a": "S0"}}
+```
+
+```mermaid
+flowchart LR
+    start(( )) --> S0((("S0")))
+    S0 -->|"a"| S0
+    S0 -->|"bc"| S1
+    S1 -->|"a"| S0
+```
+
+* State 5 becomes `S0`; it is accepting and `a` loops back to it.
+* `b` and `c` both go to 8, so they merge into one arrow. `bc` is only two characters (under the 3 needed for a range), so it is written `bc`, not `b-c`. The label `bc` means "b or c": one edge.
+* `with_start_key` is false, so there is no `"startingState"` entry. The start is `S0` by convention.
 
 ## 9. Complexity
 
