@@ -45,7 +45,7 @@ alignment between Yousef's and Hana's submissions.
   NFA would make that hard. Expansion also adds about 10-15 parser lines.
 - **Risk:** the key `"A-Za-z"` is not a single symbol, so a script that assumes single-char
   keys could trip on it. Mitigation: Part 2 reads both single-char and range labels
-  (`src/part2_dfa.py:41`), and `DESIGN.md` item 4 defines the label format.
+  (`label_to_chars`, cell 5), and `DESIGN.md` item 4 defines the label format.
 - **Code:** `_Parser.bracket()` returns `("sym", label)` with the inner text as written;
   `build_nfa` treats it like any other symbol.
 
@@ -69,10 +69,10 @@ alignment between Yousef's and Hana's submissions.
 - **Why we dropped option A:** it is the textbook reading, and it is internally consistent
   (each extra quantifier adds 2 NFA states). But it is the only choice that can disagree with a
   Python-based checker, and the rejection costs nothing.
-- **Code:** `postfix()` in `src/part1_thompson.py` consumes at most one quantifier, then
+- **Code:** `postfix()` in notebook cell 3 consumes at most one quantifier, then
   raises `RegexError("repeated quantifier ... at position N")` if another follows. The grammar
   line is `postfix := atom ('*' | '+' | '?')?`. Tests: the stacked forms are in `INVALID` in
-  `tests/test_part1.py`; the notebook was regenerated with `tools/build_notebook.py`.
+  `tests/test_part1.py`.
 - **Still allowed:** `(a*)*` and `(a+)?` with explicit parentheses. The group is an atom, so
   the quantifier applies to it once.
 
@@ -83,7 +83,7 @@ alignment between Yousef's and Hana's submissions.
   A space is not alphanumeric. Skipping spaces silently would change what the user typed
   (`a b` would quietly become `ab`). The friend's notebook skips them, but that is unlikely
   to be tested.
-- **Code:** `ALNUM` is ASCII letters and digits only (`src/part1_thompson.py:18`); `atom()`
+- **Code:** `ALNUM` is ASCII letters and digits only (top of cell 3); `atom()`
   fails on anything else. `a b` is on the "must reject" list in `DESIGN.md` item 9.
 
 ### D4. Concatenation is an ε edge, with no explicit operator
@@ -94,7 +94,7 @@ alignment between Yousef's and Hana's submissions.
   parsing approaches build the same left-associative tree, so the only difference is
   implementation. Ours is a recursive-descent parser, which maps one function per precedence
   level and is easy to explain.
-- **Code:** `_Parser.concat` (`src/part1_thompson.py:60`) and the `concat` branch of
+- **Code:** `_Parser.concat` (cell 3) and the `concat` branch of
   `build_nfa` (line 176).
 
 ### D5. Precedence and associativity
@@ -103,7 +103,7 @@ alignment between Yousef's and Hana's submissions.
   (`abc` = `(ab)c`, `a|b|c` = `(a|b)|c`).
 - **Defense:** the standard regex convention. Associativity never changes the language, but
   it fixes the tree, and therefore the state numbering, so the output is deterministic.
-- **Code:** the `alt`, `concat` and `postfix` rules (`src/part1_thompson.py:51-72`).
+- **Code:** the `alt`, `concat` and `postfix` rules (cell 3).
 
 ### D6. `+` and `?` are the star skeleton minus one edge
 
@@ -112,7 +112,7 @@ alignment between Yousef's and Hana's submissions.
 - **Defense:** one skeleton for three operators, so one piece of code to explain, and each
   operator keeps the one-start/one-accept property. Slide 32 uses both `?` and `+`, so the
   lecture expects them to be supported. See §4 for how the slide draws them.
-- **Code:** the star/plus/opt branch of `build_nfa` (`src/part1_thompson.py:191-201`).
+- **Code:** the star, plus and opt branches of `build_nfa` (cell 3).
 
 ### D7. List for 2+ targets, string for 1 target
 
@@ -120,8 +120,8 @@ alignment between Yousef's and Hana's submissions.
 - **Defense:** a JSON object cannot repeat a key, and Thompson union/star states have two ε
   edges, so a list is unavoidable. A single target stays a plain string so we match the PDF's
   examples exactly wherever the example format can be used. The Part 2 reader accepts both.
-- **Code:** `nfa_to_json` (`src/part1_thompson.py:233-235`) and `_targets`
-  (`src/part2_dfa.py:89`).
+- **Code:** `nfa_to_json` (cell 3, step 3) and `_targets`
+  (cell 5).
 
 ### D8. Epsilon is the key `"ε"`
 
@@ -155,7 +155,7 @@ alignment between Yousef's and Hana's submissions.
 
 The transcribed lecture figures (slides 28, 31) suggest the star's loop-back edge may return
 to the **new start** `s`, while our code (`DESIGN.md` item 3) returns to the **inner start**
-(`A.accept -ε-> A.start`, `src/part1_thompson.py:197`). Both accept the same language, so
+(`A.accept -ε-> A.start`, `build_nfa`, star case). Both accept the same language, so
 the minimized DFA is unaffected; only NFA state numbering and edges differ.
 
 **Decision: keep the inner-start loop.** The slide 28 drawing is too fuzzy to rely on, and
@@ -194,11 +194,9 @@ stack has a 6-state NFA, and every 3-quantifier stack an 8-state NFA. Minimized 
 state, or 2 for `a++` and `a??`. Reproduce with:
 
 ```bash
-cd src
+# run notebook cells 3 and 5 first, then:
 python3 -c "
 import itertools
-from part1_thompson import regex_to_nfa_json
-from part2_dfa import nfa_json_to_min_dfa
 for n in (2, 3):
     for q in itertools.product('*+?', repeat=n):
         rx = 'a' + ''.join(q)

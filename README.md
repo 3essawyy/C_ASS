@@ -14,13 +14,11 @@ CMPS403 Languages and Compilers programming assignment.
 
    An invalid regex such as `[A-Za-z` prints an error message and produces no files.
 
-## Running it locally from the command line
-You need Python 3, the Graphviz `dot` binary, and the `graphviz` Python package (`pip install graphviz`).
+## Running the tests locally
+You need Python 3 and `pytest`. The 3 PNG tests also need the Graphviz `dot` binary and `pip install graphviz`.
 
 ```bash
-python convert.py "[A-Za-z]+[0-9]*"           # writes to ./outputs
-python convert.py "(a|b)*abb" -o some_folder
-python -m unittest discover -s tests          # 24 tests
+python -m pytest tests -q                     # 24 tests, run against the notebook's code cells
 ```
 
 ## Documentation (concepts + code)
@@ -31,7 +29,7 @@ Start at [`docs/01_overview.md`](docs/01_overview.md). Each doc explains the the
 | [01 Overview](docs/01_overview.md) | pipeline, file map, JSON format, design decisions |
 | [02 Part 1](docs/02_part1_regex_parsing_and_thompson.md) | grammar, validation, AST, every Thompson rule |
 | [03 Part 2](docs/03_part2_subset_construction_and_minimization.md) | ε-closure, subset construction, minimization |
-| [04 Viz / notebook / CLI](docs/04_visualization_notebook_and_cli.md) | Graphviz, pipeline, notebook generation, tests |
+| [04 Viz / notebook](docs/04_visualization_and_tests.md) | Graphviz, pipeline, notebook, tests |
 | [05 Worked example](docs/05_worked_example.md) | `(1\|0)*1` and `(a\|b)*abb` traced step by step against the lecture |
 | [06 Open issue](docs/06_open_issue_stacked_quantifiers.md) | decision log: every ambiguous requirement, our choice and defense (stacked quantifiers `a**`, `a+?` are rejected) |
 | [architecture.drawio](docs/architecture.drawio) | 4-page system diagram (open at [app.diagrams.net](https://app.diagrams.net) → *File → Open from device*) |
@@ -39,16 +37,12 @@ Start at [`docs/01_overview.md`](docs/01_overview.md). Each doc explains the the
 ## Layout
 | Path | What |
 |---|---|
-| `src/part1_thompson.py` | regex validation (recursive descent) and Thompson's construction |
-| `src/part2_dfa.py` | ε-closure / move, subset construction, partition-refinement minimization |
-| `src/visualize.py` | Graphviz drawing (accepting states use a double circle) |
-| `src/pipeline.py` | `run(regex, out_dir)` produces the 4 outputs |
-| `convert.py` | command-line tool |
-| `Regex_to_DFA.ipynb` | Colab notebook, generated from `src/` by `python tools/build_notebook.py` |
+| `Regex_to_DFA.ipynb` | the deliverable: Part 1 (parse + Thompson), Part 2 (subset construction + minimization), drawing, glue, input cell |
+| `tests/` | 24 tests; `conftest.py` loads the notebook's code cells, so the tests check the notebook itself |
 | `examples/` | sample outputs for a few regexes |
 | `DESIGN.md` | every design decision (the Thompson rules, JSON conventions and so on) |
 
-If you edit anything in `src/`, rebuild the notebook with `python tools/build_notebook.py`.
+The notebook is the only copy of the code. Edit its cells directly and rerun the tests.
 
 ## Key conventions (details in DESIGN.md)
 - **Thompson rules follow the lecture slides.** Concatenation adds an ε edge. `A+` is `A*` without the skip edge, and `A?` is `A*` without the loop-back edge.

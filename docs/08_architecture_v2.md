@@ -9,7 +9,7 @@
 3. [What data passes between modules?](#part-3)
 4. [What happens when a regex is submitted?](#part-4)
 5. [Where do the modules overlap?](#part-5)
-6. [How is the notebook built from src?](#part-6)
+6. [How do I change the notebook?](#part-6)
 
 ---
 
@@ -165,19 +165,18 @@ sequenceDiagram
 ---
 
 <a id="part-6"></a>
-## How is the notebook built from src?
+## How do I change the notebook?
 
-**Trigger:** a change to any file in `src/`.
+**Trigger:** a change to any algorithm, drawing or glue code.
 
 **Steps:**
-1. Edit `src/part1_thompson.py`, `part2_dfa.py`, `visualize.py` or `pipeline.py`.
-2. Run `python tools/build_notebook.py`.
-3. The script copies each module into its own cell, in a fixed order: Part 1, Part 2, drawing, glue.
-4. It removes `from part... import ...` lines and any `if __name__` block.
-5. It adds the intro, setup and input cells, then writes `Regex_to_DFA.ipynb`.
+1. Edit the code cell directly in `Regex_to_DFA.ipynb` (3 = Part 1, 5 = Part 2, 7 = drawing, 9 = glue). There is no `src/` folder and no generator.
+2. Keep the first line of each of those cells unchanged (`Part 1: regex`, `Part 2: NFA`, `Draw an FSM`, `Glue code`): `tests/conftest.py` finds the cell by it.
+3. Run `python -m pytest tests -q`. The tests load the notebook's cells.
+4. Run all cells on Colab once before submitting.
 
-**Output:** the Colab deliverable, regenerated from `src/`.
+**Output:** the Colab deliverable, edited in place.
 
 **Failure points:**
-- edit made only in the notebook → lost at the next build
-- new module not registered in the script → missing cell
+- reworded first line of a cell → `conftest.py` stops with "expected exactly one notebook cell"
+- a helper named like an existing one → it silently replaces it in every earlier cell (see the overlap section)

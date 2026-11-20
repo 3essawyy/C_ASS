@@ -5,12 +5,7 @@ Python 3, standard library only for the algorithms. `graphviz` (Python package +
 ## Files
 | File | Contents |
 |---|---|
-| `src/part1_thompson.py` | regex validation/parsing + Thompson construction + NFA JSON |
-| `src/part2_dfa.py` | NFA JSON → DFA (subset construction) → minimized DFA JSON |
-| `src/visualize.py` | draw any FSM JSON (NFA or DFA) to PNG |
-| `src/pipeline.py` | `run(regex, out_dir)` → writes the 4 outputs |
-| `convert.py` | CLI: `python convert.py "[A-Za-z]+[0-9]*"` |
-| `Regex_to_DFA.ipynb` | Colab notebook (all code inlined; last cell takes the input) |
+| `Regex_to_DFA.ipynb` | Colab notebook: the only copy of the code (Part 1, Part 2, drawing, glue; last cell takes the input) |
 
 ## Agreed decisions
 1. **Supported syntax**: alphanumeric literals, `|`, `(...)`, `[...]` (single chars and ranges), `.`, `?`, `*`, `+`. Anything else → invalid.

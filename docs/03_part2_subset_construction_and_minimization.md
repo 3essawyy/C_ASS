@@ -2,7 +2,7 @@
 
 Reference: the submission notebook `Regex_to_DFA.ipynb`. Everything in this document lives in **cell 5** (headed "Part 2: NFA → DFA (subset construction) → minimized DFA"). It uses only the standard library, and no `re`. Code snippets are copied from that cell, so you can find every function by name with Ctrl+F.
 
-Companion documents: [overview](01_overview.md), [Part 1: parsing and Thompson](02_part1_regex_parsing_and_thompson.md), [visualization / notebook / CLI](04_visualization_notebook_and_cli.md), [worked example `(1|0)*1`](05_worked_example.md), [notebook walkthrough](07_notebook_walkthrough.md).
+Companion documents: [overview](01_overview.md), [Part 1: parsing and Thompson](02_part1_regex_parsing_and_thompson.md), [visualization / notebook / CLI](04_visualization_and_tests.md), [worked example `(1|0)*1`](05_worked_example.md), [notebook walkthrough](07_notebook_walkthrough.md).
 
 Every output quoted below was produced by running cells 3 and 5 of the notebook (the cells' code executed in order). To reproduce one, run the last cell and type the regex.
 
