@@ -12,7 +12,9 @@ import os
 import sys
 import types
 
-NOTEBOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Regex_to_DFA.ipynb")
+# set NOTEBOOK_PATH to test another copy, e.g. Regex_to_DFA_submission.ipynb
+NOTEBOOK = os.environ.get("NOTEBOOK_PATH") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "Regex_to_DFA.ipynb")
 
 # the first line of each code cell we need (the setup and input cells are skipped)
 CELL_MARKERS = ["Part 1: regex", "Part 2: NFA", "Draw an FSM", "Glue code"]
