@@ -19,10 +19,18 @@ def _edges(fsm):
         for label, value in body.items():
             if label == "isTerminatingState":
                 continue
-            targets = [value] if isinstance(value, str) else value
+            if isinstance(value, str):
+                targets = [value]                       # one target: wrap it in a list
+            else:
+                targets = value                         # several targets: already a list
             for t in targets:
                 merged.setdefault((name, t), []).append(label)
-    start = fsm.get("startingState", "S0" if "S0" in fsm else states[0])
+    if "startingState" in fsm:
+        start = fsm["startingState"]                    # the JSON names its start state
+    elif "S0" in fsm:
+        start = "S0"                                    # otherwise S0, by convention
+    else:
+        start = states[0]                               # otherwise the first state in the file
     return start, accepting, states, merged
 
 
@@ -48,7 +56,8 @@ def render_fsm(fsm, out_path, title=None):
     for (src, dst), labels in merged.items():
         g.edge(src, dst, label=", ".join(labels))
 
-    out_path = os.path.splitext(out_path)[0] if out_path.endswith(".png") else out_path
+    if out_path.endswith(".png"):
+        out_path = os.path.splitext(out_path)[0]        # graphviz adds ".png" itself, so strip it
     g.render(filename=os.path.basename(out_path),
              directory=os.path.dirname(out_path) or ".", cleanup=True)
     return out_path + ".png"

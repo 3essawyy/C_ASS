@@ -54,7 +54,11 @@ def label_to_chars(label):
 
 
 def _category(c):
-    return 0 if c in DIGITS else 1 if c in UPPER else 2
+    if c in DIGITS:
+        return 0                                        # digit
+    if c in UPPER:
+        return 1                                        # uppercase letter
+    return 2                                            # lowercase letter
 
 
 def _same_category(a, b):
@@ -90,15 +94,16 @@ def chars_to_label(chars):
 
 def _targets(value):
     """A transition value is a string or a list of strings."""
-    return [value] if isinstance(value, str) else list(value)
+    if isinstance(value, str):
+        return [value]                                  # one target: wrap it in a list
+    else:
+        return list(value)                              # several targets: already a list, copy it
 
 
 def _start_of(fsm):
     if "startingState" in fsm:
-        return fsm["startingState"]
-    if "S0" in fsm:
-        return "S0"
-    return next(k for k, v in fsm.items() if isinstance(v, dict))
+        return fsm["startingState"]                     # the JSON names its start state
+    return "S0"                                         # otherwise S0, the assignment's convention
 
 
 def _read_fsm(fsm):
@@ -264,15 +269,25 @@ def minimize_dfa(dfa_json):
     states = sorted(reachable)
 
     # Initial partition: accepting / non-accepting (an empty group is dropped).
-    group = {s: (1 if s in accepting else 0) for s in states}
+    group = {}                                          # state -> its current group number
+    for s in states:
+        if s in accepting:
+            group[s] = 1                                # accepting states start in group 1
+        else:
+            group[s] = 0                                # all others start in group 0
     count = len(set(group.values()))
     while True:
         # Two states stay together only if, for every symbol, their targets
         # lie in the same group (a missing transition is its own group, -1).
-        signature = {
-            s: (group[s],) + tuple(group[delta[s][ci]] if ci in delta[s] else -1
-                                   for ci in range(len(classes)))
-            for s in states}
+        signature = {}                                  # state -> (own group, target group per class)
+        for s in states:
+            row = [group[s]]                            # first item: the state's own current group
+            for ci in range(len(classes)):
+                if ci in delta[s]:
+                    row.append(group[delta[s][ci]])     # group of the target on this class
+                else:
+                    row.append(-1)                      # no transition on this class
+            signature[s] = tuple(row)                   # a tuple, so it can be a dict key below
         numbering = {}
         new_group = {s: numbering.setdefault(signature[s], len(numbering)) for s in states}
         if len(numbering) == count:  # stable: no group was split

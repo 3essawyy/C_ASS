@@ -53,7 +53,7 @@ Three irregularities the reader has to cope with:
 
 `_read_fsm` returns `(start, accepting_set, trans)` where `trans[state]` is a flat list of `(label, target)` pairs. A state with `"ε": ["S1","S2"]` therefore contributes two pairs `("ε","S1")`, `("ε","S2")`.
 
-The start state is `startingState` if present, else `"S0"`, else the first dict-valued key (`_start_of`). The fallback exists so the cell also accepts hand-written NFAs without a `startingState` key. The output copies `startingState` only if the input had it (the last argument of `_build_json`).
+The start state is `startingState` if present, else `"S0"` (`_start_of`). The `S0` default exists so the cell also accepts hand-written NFAs without a `startingState` key, as the assignment's format names the start `S0`. The output copies `startingState` only if the input had it (the last argument of `_build_json`).
 
 ## 2. What a label means: `label_to_chars`
 
