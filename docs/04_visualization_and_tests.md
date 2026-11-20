@@ -3,7 +3,7 @@
 This chapter covers everything *around* the two algorithms: how a JSON automaton
 becomes a PNG (notebook cell 7), how `run()` strings Part 1 and Part 2 together
 (cell 9), how the notebook is laid out and run on Colab, how the tests load the
-notebook, and how to open the architecture diagram `docs/architecture.drawio`.
+notebook, and where the architecture diagram is.
 
 The code exists only in `Regex_to_DFA.ipynb`. This doc points at cells and
 function names, not line numbers, so it stays valid when you edit.
@@ -258,51 +258,6 @@ Notes:
 
 ---
 
-## 5. The architecture diagram: `docs/architecture.drawio`
+## 5. The architecture diagram
 
-The file is plain, uncompressed draw.io XML (an `<mxfile>` with four
-`<diagram>` pages), so it is diff-friendly in git.
-
-> [!NOTE]
-> The diagram was drawn when the code was still a `src/` folder with a CLI and a
-> notebook generator. Pages 1 and 2 may still show `src/*.py`, `convert.py` and
-> `tools/build_notebook.py`. Read those as "the notebook cells" (see section 3.1);
-> the algorithms and data flow are unchanged. Pages 3 and 4 are fixed by the
-> lecture rules.
-
-**Viewing and editing**
-
-- Browser: open <https://app.diagrams.net>, choose *File, Open from device*,
-  and pick `docs/architecture.drawio`. Use *File, Save as* (or Export as, PNG
-  or SVG or PDF) to get a copy. The page tabs are at the bottom.
-- VS Code: install the **Draw.io Integration** extension (by hediet), then
-  open the `.drawio` file; it opens in the editor and saves back to the same
-  file.
-- Colour code used on every page: blue = Part 1, green = Part 2, orange =
-  drawing (Graphviz), gray = entry points / glue / tests, yellow = files,
-  purple = external dependencies, red = error path. Each page has a legend.
-
-**Pages**
-
-1. **System pipeline.** The whole flow. The user input enters `run`. The Part 1
-   container holds `parse` (validate, raise `RegexError`), the AST,
-   `build_nfa` (Thompson), and `nfa_to_json`, and produces `nfa.json` and
-   `nfa.png`. The Part 2 container holds `_read_fsm`, `_split_classes`,
-   `nfa_json_to_dfa`, `minimize_dfa`, and the label merge with BFS rename, and
-   produces `min_dfa.json` and `min_dfa.png`. A dashed arrow shows that Part 2
-   re-reads `nfa.json` from disk. `render_fsm` is drawn once as a shared
-   component feeding both PNGs. The red path shows `RegexError`, which yields
-   only an error message and no files.
-2. **Module dependencies.** How the pieces call each other (now: notebook cells
-   in one namespace) and that the drawing cell imports the `graphviz` package,
-   which runs the `dot` binary.
-3. **Thompson rules.** Six small NFAs drawn with circles for states and a
-   double circle for the accept state, as in the lecture: symbol, concatenation
-   (single ε edge), union, star, plus (star without the skip edge `s` to `f`),
-   and optional (star without the loop edge). The edge names match the
-   `build` function in cell 3.
-4. **NFA to DFA to min-DFA.** The lecture example `(1|0)*1`. The 10-state
-   NFA (letters A to J, with the mapping to the JSON names `S0..S9` in a note),
-   the 3-state DFA from subset construction (sets `ABCDHI`, `BCDFGHI`,
-   `BCDEGHIJ`), and the 2-state minimized DFA in which the first two states
-   merge.
+The system diagram is `docs/architecture_v2.drawio` (plain draw.io XML, four pages), explained page by page in [08_architecture_v2.md](08_architecture_v2.md). To view or edit it, open <https://app.diagrams.net>, choose *File, Open from device*, and pick the file; or install the **Draw.io Integration** extension for VS Code and open the `.drawio` file directly.

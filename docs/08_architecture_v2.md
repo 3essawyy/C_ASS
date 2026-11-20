@@ -16,7 +16,7 @@
 <a id="part-1"></a>
 ## Which modules does the notebook have?
 
-Each code cell is one module. v1 (`architecture.drawio`) follows repo files; v2 follows the cells.
+Each code cell is one module.
 The editable draw.io version is [`architecture_v2.drawio`](architecture_v2.drawio), four pages.
 
 | Cell | Module | Entry point | Internal pieces | Imports |

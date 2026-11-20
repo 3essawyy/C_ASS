@@ -191,7 +191,7 @@ They run the notebook's code. 21 need nothing but Python; the 3 that write PNGs 
 
 ### Architecture diagram
 
-`docs/architecture.drawio` is an editable diagram of the system. It is a draw.io file: open it by going to **app.diagrams.net**, choosing *Open Existing Diagram*, and picking the file (or drag the file onto the page).
+`docs/architecture_v2.drawio` (explained in [08](08_architecture_v2.md)) is an editable diagram of the system. It is a draw.io file: open it by going to **app.diagrams.net**, choosing *Open Existing Diagram*, and picking the file (or drag the file onto the page).
 
 ---
 
@@ -203,6 +203,6 @@ They run the notebook's code. 21 need nothing but Python; the 3 that write PNGs 
 4. [`04_visualization_and_tests.md`](04_visualization_and_tests.md): Graphviz drawing, `run()`, how the tests load the notebook.
 5. [`05_worked_example.md`](05_worked_example.md): one regex followed end to end, with all intermediate tables.
 6. [`06_open_issue_stacked_quantifiers.md`](06_open_issue_stacked_quantifiers.md): **decision log**. Every ambiguous requirement (brackets, stacked quantifiers like `a**`, spaces, JSON shapes, ...) with our choice and its defense.
-7. [`architecture.drawio`](architecture.drawio): the system diagrams (open at app.diagrams.net).
+7. [`architecture_v2.drawio`](architecture_v2.drawio): the system diagrams (open at app.diagrams.net).
 
 Suggested path before meeting the TA: read 01, then 02, then trace a tiny regex such as `a|b` by hand through 05 while keeping the code open.

@@ -32,7 +32,7 @@ Start at [`docs/01_overview.md`](docs/01_overview.md). Each doc explains the the
 | [04 Viz / notebook](docs/04_visualization_and_tests.md) | Graphviz, pipeline, notebook, tests |
 | [05 Worked example](docs/05_worked_example.md) | `(1\|0)*1` and `(a\|b)*abb` traced step by step against the lecture |
 | [06 Open issue](docs/06_open_issue_stacked_quantifiers.md) | decision log: every ambiguous requirement, our choice and defense (stacked quantifiers `a**`, `a+?` are rejected) |
-| [architecture.drawio](docs/architecture.drawio) | 4-page system diagram (open at [app.diagrams.net](https://app.diagrams.net) → *File → Open from device*) |
+| [08 Architecture](docs/08_architecture_v2.md) + [architecture_v2.drawio](docs/architecture_v2.drawio) | the notebook cells as modules, and a 4-page system diagram (open at [app.diagrams.net](https://app.diagrams.net) → *File → Open from device*) |
 
 ## Layout
 | Path | What |
