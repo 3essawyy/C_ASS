@@ -183,44 +183,58 @@ class NFA:
 
 def build_nfa(ast) -> NFA:
     """Thompson's construction; state/edge creation order follows DESIGN.md section 3."""
-    nfa = NFA()
+    nfa = NFA()                                         # one empty NFA shared by every build() call
 
     def build(node):
         """Returns (start, accept) of the fragment for `node`."""
-        kind = node[0]
+        kind = node[0]                                  # node kind: sym / concat / union / star / plus / opt
         if kind == "sym":
-            s = nfa.new_state()
-            f = nfa.new_state()
-            nfa.add(s, node[1], f)
+            s = nfa.new_state()                         # entry state of the fragment
+            f = nfa.new_state()                         # exit state of the fragment
+            nfa.add(s, node[1], f)                      # the one real edge, labelled with the symbol
             return s, f
         if kind == "concat":
-            a_s, a_f = build(node[1])
-            b_s, b_f = build(node[2])
-            nfa.add(a_f, EPSILON, b_s)                  # no state merging
-            return a_s, b_f
+            a_s, a_f = build(node[1])                   # left operand first: it gets the lower ids
+            b_s, b_f = build(node[2])                   # then the right operand
+            nfa.add(a_f, EPSILON, b_s)                  # no state merging: glue with an ε-edge
+            return a_s, b_f                             # whole fragment: enters at A, exits at B
         if kind == "union":
-            a_s, a_f = build(node[1])
+            a_s, a_f = build(node[1])                   # both branches are built before the new states
             b_s, b_f = build(node[2])
-            s = nfa.new_state()
-            nfa.add(s, EPSILON, a_s)
-            nfa.add(s, EPSILON, b_s)
-            f = nfa.new_state()
-            nfa.add(a_f, EPSILON, f)
-            nfa.add(b_f, EPSILON, f)
+            s = nfa.new_state()                         # new start (so it gets a higher id than both branches)
+            nfa.add(s, EPSILON, a_s)                    # ε-edge into branch A
+            nfa.add(s, EPSILON, b_s)                    # ε-edge into branch B
+            f = nfa.new_state()                         # new accept
+            nfa.add(a_f, EPSILON, f)                    # branch A exits to the new accept
+            nfa.add(b_f, EPSILON, f)                    # branch B exits to the new accept
             return s, f
-        # star / plus / opt share the same skeleton: new s, new f
+        if kind == "star":                              # A*  : zero or more
+            a_s, a_f = build(node[1])                   # the operand's fragment is built first
+            s = nfa.new_state()                         # new start wrapped around it
+            f = nfa.new_state()                         # new accept wrapped around it
+            nfa.add(s, EPSILON, a_s)                    # enter the operand
+            nfa.add(a_f, EPSILON, a_s)                  # loop back: repeat the operand
+            nfa.add(a_f, EPSILON, f)                    # leave after the operand
+            nfa.add(s, EPSILON, f)                      # skip: zero occurrences allowed
+            return s, f
+        if kind == "plus":                              # A+  : one or more (star without the skip)
+            a_s, a_f = build(node[1])
+            s = nfa.new_state()
+            f = nfa.new_state()
+            nfa.add(s, EPSILON, a_s)                    # enter the operand
+            nfa.add(a_f, EPSILON, a_s)                  # loop back: repeat the operand
+            nfa.add(a_f, EPSILON, f)                    # leave after the operand (no skip edge)
+            return s, f
+        # the only kind left is "opt"                   # A?  : zero or one (star without the loop)
         a_s, a_f = build(node[1])
         s = nfa.new_state()
         f = nfa.new_state()
-        nfa.add(s, EPSILON, a_s)
-        if kind in ("star", "plus"):
-            nfa.add(a_f, EPSILON, a_s)                  # loop back
-        nfa.add(a_f, EPSILON, f)
-        if kind in ("star", "opt"):
-            nfa.add(s, EPSILON, f)                      # skip
+        nfa.add(s, EPSILON, a_s)                        # enter the operand
+        nfa.add(a_f, EPSILON, f)                        # leave after the operand (no loop edge)
+        nfa.add(s, EPSILON, f)                          # skip: zero occurrences allowed
         return s, f
 
-    nfa.start, nfa.accept = build(ast)
+    nfa.start, nfa.accept = build(ast)                  # the root's fragment is the whole machine
     return nfa
 
 
@@ -231,36 +245,39 @@ def nfa_to_json(nfa: NFA) -> dict:
     {"startingState": "S0", "S0": {"isTerminatingState": false, "a": "S1"}, ...}
     A label with several targets maps to a list (insertion order), else a string.
     """
+    # step 1: regroup the flat transition list by source state
     out_edges = {}                                      # state -> [(label, dst)] in insertion order
     for src, label, dst in nfa.transitions:
         if src not in out_edges:
-            out_edges[src] = []                             # first edge leaving this state
-        out_edges[src].append((label, dst))
+            out_edges[src] = []                         # first edge leaving this state
+        out_edges[src].append((label, dst))             # keep the order the edges were added
 
-    names = {nfa.start: "S0"}
-    queue = [nfa.start]
-    i = 0
+    # step 2: BFS from the start; first visit decides the name (old id -> "S<n>")
+    names = {nfa.start: "S0"}                           # the start state is always S0
+    queue = [nfa.start]                                 # doubles as BFS queue and final state order
+    i = 0                                               # read position in the queue
     while i < len(queue):                               # plain BFS
-        for _label, dst in out_edges.get(queue[i], []):
-            if dst not in names:
-                names[dst] = f"S{len(names)}"
-                queue.append(dst)
-        i += 1
+        for _label, dst in out_edges.get(queue[i], []): # .get: the accept state has no out-edges
+            if dst not in names:                        # first time we reach this state
+                names[dst] = f"S{len(names)}"           # next free name: S1, S2, ...
+                queue.append(dst)                       # visit its out-edges later
+        i += 1                                          # move to the next state in the queue
 
-    result = {"startingState": "S0"}
+    # step 3: write one JSON entry per state, in queue order
+    result = {"startingState": "S0"}                    # first key of the output
     for state in queue:                                 # queue order == S0, S1, S2, ...
-        entry = {"isTerminatingState": state == nfa.accept}
-        grouped = {}
+        entry = {"isTerminatingState": state == nfa.accept}   # true only for the accept state
+        grouped = {}                                    # label -> [target names]
         for label, dst in out_edges.get(state, []):
             if label not in grouped:
-                grouped[label] = []                         # first edge with this label
-            grouped[label].append(names[dst])
+                grouped[label] = []                     # first edge with this label
+            grouped[label].append(names[dst])           # store the new name, not the old id
         for label, targets in grouped.items():
             if len(targets) == 1:
-                entry[label] = targets[0]                   # one target: a plain string
+                entry[label] = targets[0]               # one target: a plain string
             else:
-                entry[label] = targets                      # two or more: a list
-        result[names[state]] = entry
+                entry[label] = targets                  # two or more: a list
+        result[names[state]] = entry                    # file this state's entry under its new name
     return result
 
 

@@ -30,6 +30,15 @@
    - [4.7 How does bracket() read [ ... ]?](#part-4-7)
    - [4.8 What does parse() add around alt()?](#part-4-8)
    - [4.9 How does a(b|c)*d get parsed?](#part-4-9)
+5. [PART 5 — The NFA Object](#part-5)
+   - [5.1 What is the NFA class?](#part-5-1)
+   - [5.2 How do new_state() and add() work?](#part-5-2)
+   - [5.3 What does an NFA object hold for a|b?](#part-5-3)
+   - [5.4 How does build() read a node?](#part-5-4)
+   - [5.5 What does build() do for each node kind?](#part-5-5)
+   - [5.6 How does build() turn ab into an NFA?](#part-5-6)
+   - [5.7 How does build() turn a|b into an NFA?](#part-5-7)
+   - [5.8 How does nfa_to_json() turn the NFA into JSON?](#part-5-8)
 
 ---
 
@@ -215,6 +224,29 @@ ast = ("concat",
 print(ast[0])      # concat          -> the root's kind
 print(ast[2])      # ('sym', 'd')    -> the root's second child
 ```
+
+More examples, from smallest to largest:
+
+```python
+parse("a")     # ('sym', 'a')                                   a lone leaf
+parse("a|b")   # ('union', ('sym', 'a'), ('sym', 'b'))          two leaves under one operator
+parse("a*")    # ('star', ('sym', 'a'))                         one child
+```
+
+```mermaid
+%%{init: {'theme':'base'}}%%
+graph TD
+    ex_0["union"] --> ex_1["sym a"]
+    ex_0 --> ex_2["sym b"]
+
+    classDef op fill:#16213e,stroke:#0f3460,color:#fff
+    classDef leaf fill:#2d3436,stroke:#00b894,color:#fff
+    class ex_0 op
+    class ex_1,ex_2 leaf
+```
+
+- The AST is not a class → no fields, no methods, only nested tuples
+- Parentheses never appear → the tree shape carries the grouping
 
 > [!NOTE]
 > Tuples, indexing and nesting are Python, not lecture content.
@@ -761,3 +793,377 @@ alt()       pos=0 'a'            # needs a concat
 
 > [!NOTE]
 > Trace lines are the real call order, recorded by wrapping each method and printing `pos` and `peek()`; comments added by hand.
+
+---
+
+<a id="part-5"></a>
+## PART 5 — The NFA Object
+
+<a id="part-5-1"></a>
+### 5.1 What is the NFA class?
+
+**What:** a plain container for the machine that `build_nfa` assembles; it holds data and has no algorithm.
+
+**Responsibility:**
+- `start` — id of the start state, set last by `build_nfa`
+- `accept` — id of the one accept state (Thompson gives exactly one)
+- `transitions` — list of `(src, label, dst)` triples, the arrows δ
+- `n_states` — how many states exist so far
+
+**In → Out:** `build_nfa` fills it → `nfa_to_json` reads it.
+
+**Depends on:** nothing; `EPSILON` only appears as a label inside the triples.
+
+**Implications:**
+- A state is only an int → there is no `State` object and no list of states
+- A list, not a dict → several edges with the same label from one state all survive (nondeterminism)
+- List order is kept → it decides the BFS order, so the names `S0`, `S1`, … in the JSON
+
+> [!NOTE]
+> `class`, `self` and `__init__` are Python, not lecture content. `__init__` runs once on `NFA()`; `self` is the object being built.
+
+<a id="part-5-2"></a>
+### 5.2 How do new_state() and add() work?
+
+**Trigger:** `build_nfa` needs a fresh state, or an arrow between two states.
+
+**Steps:**
+1. `new_state()` adds 1 to `n_states`.
+2. It returns `n_states - 1`, the id of the state just made.
+3. `add(src, label, dst)` appends one triple to `transitions`; nothing is checked or merged.
+
+```python
+def new_state(self):
+    self.n_states += 1
+    return self.n_states - 1      # the count before the +1 is the new id
+
+def add(self, src, label, dst):
+    self.transitions.append((src, label, dst))
+```
+
+**Output:** ids 0, 1, 2, … in creation order, never repeated.
+
+| `n_states` before | after `+= 1` | returns |
+|---|---|---|
+| 0 | 1 | 0 |
+| 1 | 2 | 1 |
+| 2 | 3 | 2 |
+
+**Failure points:**
+- Dropping the `return` → the state exists but the caller has no id, so no arrow can reach it
+- Returning `n_states` without the `- 1` → every id is off by one
+
+> [!NOTE]
+> The returned number is a creation index, not a list index: nothing is stored at that position.
+
+<a id="part-5-3"></a>
+### 5.3 What does an NFA object hold for a|b?
+
+**Trigger:** `build_nfa(parse("a|b"))`.
+
+**Steps:**
+
+| Step | Call | Effect |
+|------|------|--------|
+| build `a` | `new_state()` twice, `add(0, 'a', 1)` | states 0, 1 |
+| build `b` | `new_state()` twice, `add(2, 'b', 3)` | states 2, 3 |
+| union start | `new_state()`, then `add(4, ε, 0)`, `add(4, ε, 2)` | state 4 |
+| union accept | `new_state()`, then `add(1, ε, 5)`, `add(3, ε, 5)` | state 5 |
+
+**Output:** the object as it sits in memory.
+
+```python
+nfa.start        # 4
+nfa.accept       # 5
+nfa.n_states     # 6
+nfa.transitions  # [(0, 'a', 1), (2, 'b', 3),
+                 #  (4, 'ε', 0), (4, 'ε', 2),
+                 #  (1, 'ε', 5), (3, 'ε', 5)]
+```
+
+Before any building, `NFA()` holds `start=None`, `accept=None`, `transitions=[]`, `n_states=0`.
+
+```mermaid
+%%{init: {'theme':'base'}}%%
+graph LR
+    nf_4(("4 start")) -->|"ε"| nf_0(("0"))
+    nf_4 -->|"ε"| nf_2(("2"))
+    nf_0 -->|"a"| nf_1(("1"))
+    nf_2 -->|"b"| nf_3(("3"))
+    nf_1 -->|"ε"| nf_5((("5 accept")))
+    nf_3 -->|"ε"| nf_5
+
+    classDef st fill:#16213e,stroke:#0f3460,color:#fff
+    classDef acc fill:#2d3436,stroke:#00b894,color:#fff
+    class nf_4,nf_0,nf_1,nf_2,nf_3 st
+    class nf_5 acc
+```
+
+**Failure points:**
+- `start` is 4, not 0 → the union makes its new start after both branches, so it gets a later id
+- Ids 4 and 5 are temporary → `nfa_to_json` renames them (4 becomes `S0`)
+
+> [!NOTE]
+> Run `nfa = build_nfa(parse("a|b")); print(nfa.start, nfa.accept, nfa.transitions)` to see this live.
+
+<a id="part-5-4"></a>
+### 5.4 How does build() read a node?
+
+**Definition:** `build(node)` takes one AST tuple and returns `(start, accept)`, the entry and exit state ids of that node's piece of the NFA.
+
+**Parts:** `node = (kind, item1, item2?)`
+- **`node[0]`** — position 0 of the tuple: the kind string, in every node
+- **`node[1]`** — a label for `sym`, the left child for `concat` and `union`, the only child for `star`, `plus`, `opt`
+- **`node[2]`** — the right child, only in `concat` and `union`
+
+| Node | `node[0]` | `node[1]` | `node[2]` |
+|---|---|---|---|
+| `('sym', 'a')` | `'sym'` | `'a'` | none |
+| `('sym', 'a-c')` (a bracket) | `'sym'` | `'a-c'` | none |
+| `('star', X)` | `'star'` | `X` | none |
+| `('union', X, Y)` | `'union'` | `X` | `Y` |
+
+**Implications:**
+- `kind = node[0]` is read again in every call → a child's kind is its own, not the parent's
+- `build(node[1])` passes the child tuple down → inside that call it is called `node`
+- `node[0]` is a tuple position, not a state id → the `0` in `(0, 'a', 1)` is a different thing
+
+**Example:** `a|b` is `('union', ('sym','a'), ('sym','b'))`.
+
+| Call | `node` inside | `kind` | `node[1]` |
+|---|---|---|---|
+| `build(ast)` | the whole union | `'union'` | `('sym','a')` |
+| `build(node[1])` | `('sym','a')` | `'sym'` | `'a'` |
+| `build(node[2])` | `('sym','b')` | `'sym'` | `'b'` |
+
+> [!NOTE]
+> Tuple indexing and recursion are Python, not lecture content. The four fragment shapes are Thompson's, from the lectures.
+
+<a id="part-5-5"></a>
+### 5.5 What does build() do for each node kind?
+
+**Trigger:** `build_nfa` calls `build(ast)` once; every node then calls `build` on its children.
+
+**Steps:**
+1. Read `kind = node[0]`.
+2. Build the children first, so they get the lower ids.
+3. Create any new states and add the ε-edges that join the pieces.
+4. Return `(start, accept)` of the combined piece.
+
+| Kind | New states | Edges added | Returns |
+|---|---|---|---|
+| `sym` | 2 | one labelled edge `s → f` | `(s, f)` |
+| `concat` | 0 | `A.accept → B.start` (ε) | `(A.start, B.accept)` |
+| `union` | 2, made after both branches | `s → A.start`, `s → B.start`, `A.accept → f`, `B.accept → f` (all ε) | `(s, f)` |
+| `star` | 2 | `s → A.start`, loop `A.accept → A.start`, `A.accept → f`, skip `s → f` | `(s, f)` |
+| `plus` | 2 | the same without the skip | `(s, f)` |
+| `opt` | 2 | the same without the loop | `(s, f)` |
+
+**Output:** the root's pair becomes `nfa.start` and `nfa.accept`.
+
+**Failure points:**
+- Reordering the `add` calls → the order of `transitions` changes, so the BFS names `S0`, `S1`, … change
+- Creating the new states before the children → ids change (a union's start would be 0, not 4)
+
+> [!NOTE]
+> Real output: `a*` gives start 2, accept 3, edges `(0,'a',1)`, `(2,'ε',0)`, `(1,'ε',0)`, `(1,'ε',3)`, `(2,'ε',3)`. The loop edge is `(1,'ε',0)`; the skip edge is `(2,'ε',3)`.
+
+<a id="part-5-6"></a>
+### 5.6 How does build() turn ab into an NFA?
+
+**Trigger:** `build_nfa(parse("ab"))`; the AST is `('concat', ('sym','a'), ('sym','b'))`.
+
+**Steps:**
+
+| Step | Code | Values | Effect |
+|---|---|---|---|
+| 1 | `a_s, a_f = build(node[1])` | `new_state()` gives 0 and 1, then `add(0, 'a', 1)` | `a_s=0`, `a_f=1` |
+| 2 | `b_s, b_f = build(node[2])` | `new_state()` gives 2 and 3, then `add(2, 'b', 3)` | `b_s=2`, `b_f=3` |
+| 3 | `nfa.add(a_f, EPSILON, b_s)` | `add(1, 'ε', 2)` | glues the two pieces |
+| 4 | `return a_s, b_f` | `return 0, 3` | enters at 0, exits at 3 |
+
+`add(src, label, dst)` means "from `src`, on `label`, go to `dst`"; the first argument is where the arrow starts, not the machine's start state.
+
+```mermaid
+%%{init: {'theme':'base'}}%%
+graph LR
+    ab_0(("0 start")) -->|"a"| ab_1(("1"))
+    ab_1 -.->|"ε added by concat"| ab_2(("2"))
+    ab_2 -->|"b"| ab_3((("3 accept")))
+
+    classDef st fill:#16213e,stroke:#0f3460,color:#fff
+    classDef acc fill:#2d3436,stroke:#00b894,color:#fff
+    class ab_0,ab_1,ab_2 st
+    class ab_3 acc
+```
+
+**Output:** `start=0`, `accept=3`, `transitions = [(0,'a',1), (2,'b',3), (1,'ε',2)]`.
+
+**Failure points:**
+- Only step 3 belongs to `concat`; the other two edges come from the `sym` calls
+- States 1 and 2 become inner states → the caller only ever sees `(0, 3)`
+
+<a id="part-5-7"></a>
+### 5.7 How does build() turn a|b into an NFA?
+
+**Trigger:** `build_nfa(parse("a|b"))`; the AST is `('union', ('sym','a'), ('sym','b'))`.
+
+**Steps:**
+1. Build the left branch, then the right branch.
+2. Make a new start state `s`; add an ε-edge from it into each branch.
+3. Make a new accept state `f`; add an ε-edge from each branch's exit into it.
+4. Return `(s, f)`.
+
+```python
+if kind == "union":
+    a_s, a_f = build(node[1])        # left branch
+    b_s, b_f = build(node[2])        # right branch
+    s = nfa.new_state()              # new start
+    nfa.add(s, EPSILON, a_s)         # choose the left branch ...
+    nfa.add(s, EPSILON, b_s)         # ... or the right one
+    f = nfa.new_state()              # new accept
+    nfa.add(a_f, EPSILON, f)         # left branch finished
+    nfa.add(b_f, EPSILON, f)         # right branch finished
+    return s, f
+```
+
+| Step | Code | Values | Effect |
+|---|---|---|---|
+| 1 | `build(node[1])` | states 0, 1; `add(0, 'a', 1)` | `a_s=0`, `a_f=1` |
+| 2 | `build(node[2])` | states 2, 3; `add(2, 'b', 3)` | `b_s=2`, `b_f=3` |
+| 3 | `s = nfa.new_state()` | `s = 4` | new start |
+| 4 | two `nfa.add(s, EPSILON, …)` | `add(4,'ε',0)`, `add(4,'ε',2)` | the choice |
+| 5 | `f = nfa.new_state()` | `f = 5` | new accept |
+| 6 | two `nfa.add(…, EPSILON, f)` | `add(1,'ε',5)`, `add(3,'ε',5)` | both branches rejoin |
+| 7 | `return s, f` | `return 4, 5` | enters at 4, exits at 5 |
+
+```mermaid
+%%{init: {'theme':'base'}}%%
+graph LR
+    un_4(("4 start")) -.->|"ε"| un_0(("0"))
+    un_4 -.->|"ε"| un_2(("2"))
+    un_0 -->|"a"| un_1(("1"))
+    un_2 -->|"b"| un_3(("3"))
+    un_1 -.->|"ε"| un_5((("5 accept")))
+    un_3 -.->|"ε"| un_5
+
+    classDef st fill:#16213e,stroke:#0f3460,color:#fff
+    classDef acc fill:#2d3436,stroke:#00b894,color:#fff
+    class un_4,un_0,un_1,un_2,un_3 st
+    class un_5 acc
+```
+
+The four dashed ε-edges are the ones `union` adds; the `a` and `b` edges come from the two `sym` calls.
+
+**Output:** `start=4`, `accept=5`, `transitions = [(0,'a',1), (2,'b',3), (4,'ε',0), (4,'ε',2), (1,'ε',5), (3,'ε',5)]`.
+
+**Failure points:**
+- New states are made after both branches → the start is 4, not 0
+- Union's exits come from each branch's `a_f` and `b_f` → in `ab|c` they are 3 and 5, not the symbol states
+
+**Example:** `ab|c` has a concat inside the left branch. The left branch is states 0–3 with exit `a_f = 3`; the right branch is states 4–5 with exit `b_f = 5`. Union then adds `s = 6` and `f = 7`, with edges `(6,'ε',0)`, `(6,'ε',4)`, `(3,'ε',7)`, `(5,'ε',7)`.
+
+> [!NOTE]
+> Why one new accept state and not two: Thompson's pieces always have exactly one accept state, so the caller can treat any piece the same way. Why the start is separate: a choice needs a state with two ε-edges, and neither branch's own start can supply that without changing the other branch.
+
+<a id="part-5-8"></a>
+### 5.8 How does nfa_to_json() turn the NFA into JSON?
+
+**Trigger:** `regex_to_nfa_json` calls `nfa_to_json(build_nfa(parse(regex)))`; `run()` later writes the result to `nfa.json`.
+
+**Steps:**
+1. Regroup the flat `transitions` list by source state → `out_edges`.
+2. Run a BFS from `nfa.start`; the first visit gives each state its name → `names` and `queue`.
+3. Walk `queue` and write one entry per state, translating ids through `names` → the result dict.
+
+**Input:** an `NFA` object; the function reads `start`, `accept` and `transitions`, and ignores `n_states`.
+
+**Output:** a dict with `startingState`, then one entry per state: `isTerminatingState` plus one key per label. A label with one target maps to a string, several targets to a list.
+
+The data for `a|b`, step by step (old ids in steps 1 and 2, new names in step 3):
+
+```python
+# input
+nfa.start = 4;  nfa.accept = 5
+nfa.transitions = [(0,'a',1), (2,'b',3), (4,'ε',0), (4,'ε',2), (1,'ε',5), (3,'ε',5)]
+
+# step 1: out_edges
+{0: [('a',1)], 2: [('b',3)], 4: [('ε',0), ('ε',2)], 1: [('ε',5)], 3: [('ε',5)]}
+
+# step 2: names and queue
+names = {4: "S0", 0: "S1", 2: "S2", 1: "S3", 3: "S4", 5: "S5"}
+queue = [4, 0, 2, 1, 3, 5]
+
+# step 3: result
+{"startingState": "S0",
+ "S0": {"isTerminatingState": False, "ε": ["S1", "S2"]},
+ "S1": {"isTerminatingState": False, "a": "S3"},
+ "S2": {"isTerminatingState": False, "b": "S4"},
+ "S3": {"isTerminatingState": False, "ε": "S5"},
+ "S4": {"isTerminatingState": False, "ε": "S5"},
+ "S5": {"isTerminatingState": True}}
+```
+
+```mermaid
+%%{init: {'theme':'base'}}%%
+graph TD
+    nj_in["nfa.transitions, nfa.start, nfa.accept"] --> nj_1["step 1: out_edges"]
+    nj_in --> nj_2
+    nj_1 --> nj_2["step 2: names and queue"]
+    nj_1 --> nj_3
+    nj_2 --> nj_3["step 3: result dict"]
+    nj_in --> nj_3
+
+    classDef data fill:#0f3460,stroke:#533483,color:#fff
+    classDef step fill:#16213e,stroke:#0f3460,color:#fff
+    class nj_in data
+    class nj_1,nj_2,nj_3 step
+```
+
+**Step 1 in detail:** each triple is appended to its source's list; the first edge from a state creates the key. A state with no outgoing edge has no key, which is why later code uses `out_edges.get(state, [])`.
+
+| Triple read (for `a*`) | Effect |
+|---|---|
+| `(0,'a',1)` | new key 0 → `[('a',1)]` |
+| `(2,'ε',0)` | new key 2 → `[('ε',0)]` |
+| `(1,'ε',0)` | new key 1 → `[('ε',0)]` |
+| `(1,'ε',3)` | key 1 exists → `[('ε',0), ('ε',3)]` |
+| `(2,'ε',3)` | key 2 exists → `[('ε',0), ('ε',3)]` |
+
+**Step 2 in detail:** the loop reads `queue[i]`, and every state reached for the first time gets `f"S{len(names)}"` and is appended to the queue. For `a|b`:
+
+| `i` | State read | Edges | `names` gains | `queue` after |
+|---|---|---|---|---|
+| 0 | 4 | `ε→0`, `ε→2` | `0: S1`, `2: S2` | `[4, 0, 2]` |
+| 1 | 0 | `a→1` | `1: S3` | `[4, 0, 2, 1]` |
+| 2 | 2 | `b→3` | `3: S4` | `[4, 0, 2, 1, 3]` |
+| 3 | 1 | `ε→5` | `5: S5` | `[4, 0, 2, 1, 3, 5]` |
+| 4 | 3 | `ε→5` | nothing, 5 is already named | unchanged |
+| 5 | 5 | none | nothing | unchanged |
+
+**Step 3 in detail:** per state it groups the edges by label, writing new names; the key is `names[state]` and each target is `names[dst]`.
+
+| State | Key | `grouped` | Terminating? |
+|---|---|---|---|
+| 4 | `S0` | `{'ε': ['S1','S2']}`, a list | no |
+| 0 | `S1` | `{'a': ['S3']}`, a string | no |
+| 2 | `S2` | `{'b': ['S4']}`, a string | no |
+| 1 | `S3` | `{'ε': ['S5']}`, a string | no |
+| 3 | `S4` | `{'ε': ['S5']}`, a string | no |
+| 5 | `S5` | `{}` | yes, `5 == nfa.accept` |
+
+**Implications:**
+- The machine never changes → only names and layout do
+- BFS names states level by level → the start is always `S0`, even when its id is 4
+- Names follow the order of `transitions` → the `add` order in `build` decides who is `S1` and who is `S2`
+- `queue` is also the output order → Python dicts keep insertion order, so the entries come out S0, S1, S2, …
+- `if dst not in names` is needed → state 5 is reached twice and must be named once
+
+**Failure points:**
+- Reordering the `add` calls in `build` → the names change, so a grader comparing the JSON sees a difference
+- A state not reachable from the start would be dropped → none exist in a Thompson NFA
+
+One edge across the steps: `(0,'a',1)` becomes `out_edges[0] = [('a',1)]`, then `names[0] = "S1"` and `names[1] = "S3"`, then `result["S1"]["a"] = "S3"`.
+
+> [!NOTE]
+> The `a|b` JSON above was checked against a real run; the `out_edges` for `a*` was built by hand from its real transitions. `out_edges`, `queue` and `names` are our own variable names, not lecture terms.

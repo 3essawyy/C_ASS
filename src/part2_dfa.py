@@ -24,7 +24,9 @@ UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 LOWER = "abcdefghijklmnopqrstuvwxyz"
 ORDER = DIGITS + UPPER + LOWER
 UNIVERSE = frozenset(ORDER)
-_RANK = {c: i for i, c in enumerate(ORDER)}  # canonical sort key for a char
+_RANK = {}                       # char -> its position in ORDER: '0' -> 0, '9' -> 9, 'A' -> 10, ... 'z' -> 61
+for i, c in enumerate(ORDER):    # enumerate gives (0, '0'), (1, '1'), ... (61, 'z')
+    _RANK[c] = i                 # canonical sort key for a char
 
 
 # ---------------------------------------------------------------------------
